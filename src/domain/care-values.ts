@@ -192,3 +192,40 @@ export function unknownPayloadKeys(
   }
   return Object.keys(raw).filter((key) => !allowed.includes(key));
 }
+
+/**
+ * D14: a well-formed request payload is a RECORD — a non-null, non-array
+ * object. Server-function `.validator` callbacks are type casts, so every
+ * handler must gate its property access behind this check: a null, array,
+ * primitive, or absent payload from a direct RPC call would otherwise
+ * throw a TypeError (500) instead of the required VALIDATION envelope
+ * (TR-12).
+ */
+export function isRecordPayload(raw: unknown): raw is Record<string, unknown> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw);
+}
+
+/**
+ * D14/TR-12: the single payload-acceptance gate for the log/entry server
+ * functions. Returns the VALIDATION detail for the first rejection — a
+ * non-record payload (null/array/primitive/absent) or an unknown key — or
+ * null when the payload is a record whose keys are all allowed. Callers
+ * surface the result as `validationError({ [field]: problem })` BEFORE
+ * touching any payload property.
+ */
+export function payloadRejection(
+  raw: unknown,
+  allowed: readonly string[],
+): { field: string; problem: string } | null {
+  if (!isRecordPayload(raw)) {
+    return {
+      field: "payload",
+      problem: "The request payload must be an object.",
+    };
+  }
+  const unknown = unknownPayloadKeys(raw, allowed);
+  if (unknown.length > 0) {
+    return { field: unknown[0]!, problem: "Unknown field." };
+  }
+  return null;
+}

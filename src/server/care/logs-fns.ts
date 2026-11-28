@@ -13,9 +13,11 @@
  * names entry writes, not log writes (D13) — inventing one would exceed
  * the recorded decisions.
  *
- * Per D6/D14, every payload rejects unknown keys (TR-12) and malformed
- * resource ids read as NOT_FOUND — never reaching a PostgreSQL `uuid`
- * comparison (canonical 8-4-4-4-12 shape from the shared domain guard).
+ * Per D6/D14, every payload is accepted only as a RECORD with no keys
+ * outside the operation's set (`payloadRejection` gates property access,
+ * so a malformed direct RPC call returns VALIDATION instead of throwing);
+ * malformed resource ids read as NOT_FOUND — never reaching a PostgreSQL
+ * `uuid` comparison (canonical 8-4-4-4-12 shape from the shared guard).
  */
 
 import { createServerFn } from "@tanstack/react-start";
@@ -23,7 +25,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import {
   isUuidShape,
   parseHistoryCursor,
-  unknownPayloadKeys,
+  payloadRejection,
   validateLogDate,
 } from "../../domain/care-values";
 import { guardMutation, throwUnlessSurfaceReady } from "../auth/guard";
@@ -62,9 +64,9 @@ export const listLogsFn = createServerFn({ method: "GET" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, ["cursor", "childId"]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    const rejection = payloadRejection(data, ["cursor", "childId"]);
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     let cursor: { date: string; id: string } | undefined;
     if (data.cursor !== undefined) {
@@ -98,9 +100,9 @@ export const getLogFn = createServerFn({ method: "GET" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, ["id", "childId", "date"]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    const rejection = payloadRejection(data, ["id", "childId", "date"]);
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     if (data.id !== undefined) {
       if (!isUuidShape(data.id)) {
@@ -140,9 +142,9 @@ export const createLogFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, ["childId", "date", "templateId"]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    const rejection = payloadRejection(data, ["childId", "date", "templateId"]);
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     return createLog(userId, data.childId, data.date, data.templateId);
   });
@@ -160,9 +162,9 @@ export const deleteLogFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, ["id", "confirm"]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    const rejection = payloadRejection(data, ["id", "confirm"]);
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     if (!isUuidShape(data.id)) {
       return notFoundError();

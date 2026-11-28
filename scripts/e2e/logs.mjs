@@ -27,7 +27,10 @@
 // first → the first tab's save conflicts and offers reload, no silent
 // overwrite); entry delete; template edit+delete leaving the log snapshot
 // untouched (AC-05 at the data level); history rows (date, child,
-// counts, last-updated) and the child filter; delete log; the
+// counts, last-updated) and the child filter; malformed direct RPC
+// payloads (null/array/primitive/absent `data` against one read and one
+// mutation endpoint, encoded exactly as the transport would) returning
+// the VALIDATION envelope instead of a 500 (TR-12/D14); delete log; the
 // entry-write rate limit tripped through the REAL RPC path (429 →
 // explicit "not saved", in-memory values preserved, no row created); and
 // screenshots of the history and editor pages.
@@ -41,8 +44,14 @@
 // production server and verifies the entries persisted (AC-06 across
 // restart).
 import { parseArgs } from "node:util";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
+// Seroval is the exact RPC payload serializer TanStack Start uses, so the
+// malformed direct-RPC payloads below are byte-compatible with what a
+// hand-rolled client would send (null/array/primitive `data`). The
+// client transports the cross-JSON tree as `{ t, f, m }`, which
+// `toJSONAsync` produces.
+import { toJSONAsync } from "seroval";
 
 const { values } = parseArgs({
   options: {
@@ -117,12 +126,19 @@ async function newPage() {
     window.fetch = async (...args) => {
       const response = await originalFetch(...args);
       const url = typeof args[0] === "string" ? args[0] : (args[0]?.url ?? "");
-      if (url.includes("_serverFn") && args[1]?.method === "POST") {
+      const method = (args[1]?.method ?? "GET").toUpperCase();
+      if (url.includes("_serverFn")) {
         try {
           const text = await response.clone().text();
-          window.__rpcLog.push({ status: response.status, body: text.slice(0, 400) });
+          window.__rpcLog.push({
+            method,
+            status: response.status,
+            url,
+            body: text.slice(0, 400),
+          });
         } catch {
           // ignore read failures; presence checks handle absence
+          window.__rpcLog.push({ method, status: response.status, url, body: "" });
         }
       }
       return response;
@@ -511,6 +527,106 @@ async function main() {
   );
   await page.screenshot({ path: `${screenshotDir}/history.png`, fullPage: true });
   console.log(`  [screenshot] ${screenshotDir}/history.png`);
+
+  section(
+    "Malformed direct RPC payloads return VALIDATION, never a 500 (TR-12/D14; reviewer loop-1 P2)",
+  );
+  // The `.validator` callbacks are type casts: whatever the RPC transport
+  // deserializes reaches the handler untouched, so a hand-rolled client
+  // GETting/POSTing a null, array, or primitive payload must meet the
+  // payload-record gate instead of a TypeError. Endpoints: the mutation
+  // fn is captured from REAL browser traffic (an editor add POSTs —
+  // this app's reads are loader-side SSR, so no read RPC exists in
+  // browser traffic), and the read fn id comes from the production build
+  // output, over the same RPC base path the captured POST uses.
+  // `__rpcLog` resets on full page loads, so the POST is captured after
+  // the last navigation.
+  await page.click(`a[href^="/app/logs/${today}"]`);
+  await page.waitForSelector("#add-time-0", { timeout: 20000 });
+  await page.fill("#add-time-0", "12:34");
+  const listBeforeRpcCapture = await page.$$eval(
+    "section:has(#item-0-heading) li",
+    (nodes) => nodes.length,
+  );
+  await page.click('form:has(#add-time-0) button[type=submit]');
+  await page.waitForFunction(
+    (expected) =>
+      document.querySelectorAll('section:has(#item-0-heading) li').length >= expected,
+    listBeforeRpcCapture + 1,
+    { timeout: 15000 },
+  );
+  const rpcEndpoints = await page.evaluate(() => window.__rpcLog ?? []);
+  const capturedPost = rpcEndpoints.find((entry) => entry.method === "POST")?.url;
+  const rpcBase = capturedPost?.match(/^(.*\/_serverFn\/)[0-9a-f]{64}/)?.[1];
+  const readFnId = (() => {
+    try {
+      const chunkDir = new URL("../../.output/server/_ssr/", import.meta.url);
+      const chunk = readdirSync(chunkDir).find((name) => name.startsWith("logs-fns-"));
+      const source = readFileSync(new URL(chunk, chunkDir), "utf8");
+      return source.match(
+        /var listLogsFn_createServerFn_handler = createServerRpc\([\s\S]{0,120}?id: "([0-9a-f]+)"/,
+      )?.[1];
+    } catch {
+      return undefined;
+    }
+  })();
+  const readUrl = rpcBase && readFnId ? `${rpcBase}${readFnId}` : undefined;
+  check(
+    "captured one mutation endpoint from real traffic and one read endpoint from the production build",
+    Boolean(readUrl && capturedPost),
+    `get=${Boolean(readUrl)} post=${Boolean(capturedPost)}`,
+  );
+  if (readUrl && capturedPost) {
+    const shapes = {
+      null: JSON.stringify(await toJSONAsync({ data: null })),
+      array: JSON.stringify(await toJSONAsync({ data: [1, 2] })),
+      primitive: JSON.stringify(await toJSONAsync({ data: "str" })),
+      absent: JSON.stringify(await toJSONAsync({})),
+    };
+    const probes = await page.evaluate(
+      async ({ readUrl, writeUrl, shapes }) => {
+        const endpoint = (url) => new URL(url, location.origin).pathname;
+        async function probe(method, url, body) {
+          const init = {
+            method,
+            headers: {
+              "x-tsr-serverFn": "true",
+              accept: "application/x-tss-framed, application/json",
+            },
+          };
+          if (method === "POST") {
+            init.headers["content-type"] = "application/json";
+            init.body = body;
+          }
+          const response = await fetch(url, init);
+          const text = await response.text();
+          return { status: response.status, body: text.slice(0, 400) };
+        }
+        const results = {};
+        const read = endpoint(readUrl);
+        const write = endpoint(writeUrl);
+        for (const [name, payload] of Object.entries(shapes)) {
+          results[`read ${name}`] = await probe(
+            "GET",
+            `${read}?payload=${encodeURIComponent(payload)}`,
+          );
+          results[`read (no payload)`] = await probe("GET", read);
+          results[`write ${name}`] = await probe("POST", write, payload);
+        }
+        return results;
+      },
+      { readUrl, writeUrl: capturedPost, shapes },
+    );
+    for (const [name, result] of Object.entries(probes)) {
+      check(
+        `malformed ${name} payload → VALIDATION envelope (HTTP 200, no INTERNAL)`,
+        result.status === 200 &&
+          result.body.includes("VALIDATION") &&
+          !result.body.includes("INTERNAL"),
+        `status ${result.status} body ${result.body.slice(0, 120)}`,
+      );
+    }
+  }
 
   section("Delete log (FR-17: empty logs may be deleted and recreated)");
   // The snapshot section deleted the first template — a log needs one, so

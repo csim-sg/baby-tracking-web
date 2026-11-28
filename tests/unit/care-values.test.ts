@@ -9,6 +9,7 @@ import {
   MAX_NOTE_LENGTH,
   MAX_VALUE_LENGTH,
   parseHistoryCursor,
+  payloadRejection,
   unknownPayloadKeys,
   validateEntryNote,
   validateEntryValue,
@@ -186,5 +187,38 @@ describe("unknownPayloadKeys (D14; TR-12)", () => {
     expect(unknownPayloadKeys(null, ["id"])).toEqual([]);
     expect(unknownPayloadKeys("text", ["id"])).toEqual([]);
     expect(unknownPayloadKeys([1, 2], ["id"])).toEqual([]);
+  });
+});
+
+describe("payloadRejection (D14; TR-12)", () => {
+  it("accepts records whose keys are all allowed (valid payload semantics intact)", () => {
+    expect(payloadRejection({}, ["id"])).toBeNull();
+    expect(payloadRejection({ id: "x" }, ["id"])).toBeNull();
+    expect(
+      payloadRejection({ id: "x", confirm: true }, ["id", "confirm"]),
+    ).toBeNull();
+  });
+
+  it("rejects non-record payloads (null, array, primitive, absent) before any property access", () => {
+    // The reviewer finding: `.validator` callbacks are casts, so a direct
+    // RPC call with these shapes reached `data.<field>` and threw a
+    // TypeError (500). The gate must turn each shape into a rejection.
+    for (const bad of [null, undefined, [], [1, 2], ["id"], "text", "", 42, true]) {
+      const rejection = payloadRejection(bad, ["id"]);
+      expect(rejection).not.toBeNull();
+      expect(rejection?.field).toBe("payload");
+      expect(rejection?.problem).toContain("object");
+    }
+  });
+
+  it("keeps unknown-key rejection for records (first unknown key, TR-12)", () => {
+    expect(payloadRejection({ id: "x", rogue: 1, sneak: 2 }, ["id"])).toEqual({
+      field: "rogue",
+      problem: "Unknown field.",
+    });
+    expect(payloadRejection({ rogue: 1 }, ["id"])).toEqual({
+      field: "rogue",
+      problem: "Unknown field.",
+    });
   });
 });

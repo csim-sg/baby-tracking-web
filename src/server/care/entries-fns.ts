@@ -4,10 +4,13 @@
  *
  * Composition order (mirrors `logs-fns.ts` and the auth functions'
  * validate-then-limit precedent): readiness/origin/body guard → session →
- * input validation (unknown keys, id shapes, field rules) → `entry-write`
- * rate limit → care service. Malformed requests are rejected BEFORE the
- * limiter so a typo never consumes a family's budget; well-formed writes
- * always pass the limiter (fail-closed) before touching data.
+ * input validation (payload record shape + unknown keys, id shapes, field
+ * rules) → `entry-write` rate limit → care service. Malformed requests
+ * are rejected BEFORE the limiter so a typo never consumes a family's
+ * budget; well-formed writes always pass the limiter (fail-closed) before
+ * touching data. `payloadRejection` gates property access, so a null/
+ * array/primitive direct RPC payload returns VALIDATION instead of
+ * throwing (D14; TR-12).
  *
  * D13 (ADR-002 §1 control 2; SPEC §Security): entry writes have an
  * independent limit through the existing PostgreSQL-backed limiter — one
@@ -19,7 +22,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import {
   isUuidShape,
-  unknownPayloadKeys,
+  payloadRejection,
   validateEntryNote,
   validateEntryValue,
   validateOccurredTime,
@@ -69,7 +72,7 @@ export const createEntryFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, [
+    const rejection = payloadRejection(data, [
       "dayLogId",
       "itemIndex",
       "occurredTime",
@@ -77,8 +80,8 @@ export const createEntryFn = createServerFn({ method: "POST" })
       "note",
       "clientKey",
     ]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     if (!isUuidShape(data.dayLogId)) {
       return notFoundError();
@@ -142,7 +145,7 @@ export const updateEntryFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, [
+    const rejection = payloadRejection(data, [
       "id",
       "updatedAt",
       "itemIndex",
@@ -150,8 +153,8 @@ export const updateEntryFn = createServerFn({ method: "POST" })
       "value",
       "note",
     ]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     if (!isUuidShape(data.id)) {
       return notFoundError();
@@ -206,9 +209,9 @@ export const deleteEntryFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
-    const unknown = unknownPayloadKeys(data, ["id"]);
-    if (unknown.length > 0) {
-      return validationError({ [unknown[0]!]: "Unknown field." });
+    const rejection = payloadRejection(data, ["id"]);
+    if (rejection) {
+      return validationError({ [rejection.field]: rejection.problem });
     }
     if (!isUuidShape(data.id)) {
       return notFoundError();

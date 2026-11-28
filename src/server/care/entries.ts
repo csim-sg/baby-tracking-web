@@ -28,8 +28,10 @@
  *   `timestamptz` is microsecond-precision while a JavaScript `Date` is
  *   millisecond-precision — a naive round trip would make every edit
  *   conflict. The update is a single
- *   `UPDATE … WHERE id AND updated_at = $token::timestamptz`; zero rows
- *   updated → CONFLICT 409, never silent last-write-wins.
+ *   `UPDATE … WHERE id AND updated_at = $token::timestamptz AND owner`,
+ *   where the owner is re-checked through `day_log` INSIDE the same
+ *   statement (atomic owner predicate, FR-22) — zero rows updated →
+ *   CONFLICT 409, never silent last-write-wins.
  *
  * This module imports no Stripe, no billing, and no deployment mode
  * (ARCH-002 care-service boundary).
@@ -231,8 +233,10 @@ export async function createEntry(
  * `entries.update` (write): optimistic concurrency on the lossless token
  * (D11). Order: owner-scoped read (join through day_log) → absent/foreign
  * 404 → token-shape validation → token mismatch 409 → ONE
- * `UPDATE … WHERE id AND updated_at = $token::timestamptz` → zero rows is
- * 409. An index change re-derives the label from the snapshot (D9); the
+ * `UPDATE … WHERE id AND updated_at = $token::timestamptz AND <owner
+ * through day_log>` → zero rows is 409. The owner predicate is atomic
+ * with the mutation (FR-22): the pre-read cannot protect the write on its
+ * own. An index change re-derives the label from the snapshot (D9); the
  * parent `updated_at` bumps in the same transaction (D10).
  */
 export async function updateEntry(
@@ -382,7 +386,25 @@ export async function updateEntry(
   }
 
   return db.transaction(async (tx) => {
-    // D11: the single guarded UPDATE; zero rows updated → CONFLICT.
+    // Owner-scoped parent lock FIRST (the same serialization pattern as
+    // `createEntry`'s FOR UPDATE): the lock re-checks ownership at
+    // mutation time and pins the parent row, so no concurrent ownership
+    // change can commit while the entry write runs. A parent that left
+    // this owner between the pre-read and this transaction reads as
+    // NOT_FOUND — never as a cross-owner write (FR-22).
+    const lockedParent = await tx
+      .select({ id: dayLogs.id })
+      .from(dayLogs)
+      .where(and(eq(dayLogs.id, current.dayLogId), eq(dayLogs.userId, ownerId)))
+      .limit(1)
+      .for("update");
+    if (lockedParent.length === 0) {
+      return notFoundError();
+    }
+    // D11 + FR-22: the single guarded UPDATE carries the entry id, the
+    // lossless token, AND the owner through day_log in the SAME WHERE
+    // clause (atomic owner predicate, defense in depth alongside the
+    // parent lock); zero rows updated → CONFLICT.
     const updated = await tx
       .update(careEntries)
       .set(set)
@@ -390,6 +412,7 @@ export async function updateEntry(
         and(
           eq(careEntries.id, entryId),
           sql`${careEntries.updatedAt} = ${token}::timestamptz`,
+          sql`exists (select 1 from ${dayLogs} where ${dayLogs.id} = ${careEntries.dayLogId} and ${dayLogs.userId} = ${ownerId})`,
         ),
       )
       .returning({ id: careEntries.id });
@@ -398,15 +421,19 @@ export async function updateEntry(
         "This entry changed after you loaded it. Reload to get the latest version.",
       );
     }
-    // D10: parent timestamp moves in the same transaction.
+    // D10: parent timestamp moves in the same transaction; the parent row
+    // is already locked by this transaction.
     await tx
       .update(dayLogs)
       .set({ updatedAt: new Date() })
       .where(eq(dayLogs.id, current.dayLogId));
+    // The read-back reaches the owner through day_log too (FR-22): a row
+    // whose parent log left this owner is never served back.
     const readBack = await tx
       .select(entryColumns)
       .from(careEntries)
-      .where(eq(careEntries.id, entryId))
+      .innerJoin(dayLogs, eq(dayLogs.id, careEntries.dayLogId))
+      .where(and(eq(careEntries.id, entryId), eq(dayLogs.userId, ownerId)))
       .limit(1);
     const row = readBack[0];
     if (!row) {
@@ -431,17 +458,29 @@ export async function deleteEntry(
   const entryId = rawEntryId;
   const db = getDb();
   return db.transaction(async (tx) => {
+    // Owner-scoped pre-read locking ONLY the parent row (parent-first
+    // ordering, the `createEntry`/`updateEntry` serialization pattern):
+    // absent/foreign → NOT_FOUND, and the parent cannot change ownership
+    // while the delete runs (FR-22).
     const rows = await tx
       .select({ id: careEntries.id, dayLogId: careEntries.dayLogId })
       .from(careEntries)
       .innerJoin(dayLogs, eq(dayLogs.id, careEntries.dayLogId))
       .where(and(eq(careEntries.id, entryId), eq(dayLogs.userId, ownerId)))
-      .limit(1);
+      .limit(1)
+      .for("update", { of: dayLogs });
     const row = rows[0];
     if (!row) {
       return notFoundError();
     }
-    await tx.delete(careEntries).where(eq(careEntries.id, entryId));
+    await tx.delete(careEntries).where(
+      and(
+        eq(careEntries.id, entryId),
+        // FR-22: the owner predicate stays atomic with the mutation
+        // itself, matching `updateEntry`.
+        sql`exists (select 1 from ${dayLogs} where ${dayLogs.id} = ${careEntries.dayLogId} and ${dayLogs.userId} = ${ownerId})`,
+      ),
+    );
     // D10: parent timestamp moves in the same transaction.
     await tx
       .update(dayLogs)

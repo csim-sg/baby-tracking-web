@@ -5,7 +5,9 @@
 // immutable snapshot (template edit/delete preservation), idempotent
 // entry create and retry-at-cap, the 300-entry cap, stale-token conflicts,
 // create-then-immediate-update with the lossless token (D11), label
-// derivation (D9), parent-timestamp bumps (D10), cascade delete, history
+// derivation (D9), parent-timestamp bumps (D10), cascade delete, the
+// ATOMIC owner predicate on entry mutations (an ownership change inside
+// the pre-read → mutation window conflicts, FR-22), history
 // pagination boundaries (TR-04), and the entry-write rate limit (D13).
 //
 // The server-function DTO path (gates, session owner, unknown-key
@@ -614,6 +616,100 @@ describeDb("day logs and care entries (#26)", () => {
       [entry.data.id],
     );
     expect(cascaded.rows[0].n).toBe(0);
+  });
+
+  it("the UPDATE owner predicate is atomic: an ownership change inside the write window conflicts instead of writing (FR-22; reviewer loop-1 P2)", { timeout: 30_000 }, async () => {
+    const { createTemplate } = await import("../../src/server/care/templates");
+    const { createLog } = await import("../../src/server/care/logs");
+    const { createEntry, updateEntry } = await import(
+      "../../src/server/care/entries"
+    );
+    const template = await createTemplate(ownerId, "Window log", validConfig());
+    if (!template.ok) throw new Error("expected template ok");
+    const log = await createLog(ownerId, childA, "2026-03-14", template.data.id);
+    if (!log.ok) throw new Error("expected log ok");
+    const entry = await createEntry(ownerId, log.data.id, {
+      itemIndex: 0,
+      occurredTime: "07:00",
+      value: "original",
+      note: null,
+      clientKey: randomUUID(),
+    });
+    if (!entry.ok) throw new Error("expected entry ok");
+    const entryId = entry.data.id;
+    // The composite (child_id, user_id)/(template_id, user_id) FKs require
+    // the child to follow the log's owner and the template to be dropped,
+    // so the reassignment below moves both.
+    const { createChild } = await import("../../src/server/care/children");
+    const foreignChild = await createChild(otherId, "Zed");
+    if (!foreignChild.ok) throw new Error("expected foreign child ok");
+
+    // Hold the PARENT log row lock in a separate session so the mutation
+    // transaction blocks INSIDE the pre-read → mutation window.
+    const locker = await pool.connect();
+    let committed = false;
+    try {
+      await locker.query("BEGIN");
+      await locker.query("SELECT id FROM day_log WHERE id = $1 FOR UPDATE", [
+        log.data.id,
+      ]);
+      const pending = updateEntry(ownerId, entryId, entry.data.updatedAtToken, {
+        value: "written-across-the-boundary",
+      });
+
+      // Wait until the service transaction is lock-blocked on the parent
+      // (fixed code: the owner-scoped parent lock; older code blocked on
+      // the parent's D10 bump — the poll covers both shapes).
+      const deadline = Date.now() + 15_000;
+      let blocked = false;
+      while (Date.now() < deadline) {
+        const activity = await pool.query(
+          `select 1 from pg_stat_activity
+           where wait_event_type = 'Lock'
+             and query ilike '%day_log%'
+             and (query ilike '%for update%' or query ilike 'update "day_log"%')`,
+        );
+        if ((activity.rowCount ?? 0) > 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(blocked).toBe(true);
+
+      // The ownership change is written by the LOCKER (same session — no
+      // self-block) and commits INSIDE the window.
+      await locker.query(
+        "UPDATE day_log SET user_id = $2, child_id = $3, template_id = NULL WHERE id = $1",
+        [log.data.id, otherId, foreignChild.data.id],
+      );
+      await locker.query("COMMIT");
+      committed = true;
+
+      // The parent left this owner inside the write window, so the entry
+      // is a FOREIGN resource for the caller: NOT_FOUND — never a
+      // cross-owner write (pre-fix code returned ok:true here) and never
+      // a silent last-write-wins. The stale-token 409 contract for an
+      // owned entry is covered by the earlier update tests.
+      const result = await pending;
+      expect(result).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+      // The row content is untouched.
+      const stored = await pool.query(
+        "SELECT value FROM care_entry WHERE id = $1",
+        [entryId],
+      );
+      expect(stored.rows[0].value).toBe("original");
+    } finally {
+      if (!committed) {
+        await locker.query("ROLLBACK").catch(() => {});
+      }
+      locker.release();
+    }
+    // Restore ownership so later tests stay coherent, then clean up.
+    await pool.query(
+      "UPDATE day_log SET user_id = $2, child_id = $3 WHERE id = $1",
+      [log.data.id, ownerId, childA],
+    );
   });
 
   it("history: newest first, 30 per page, stable keyset across same-date children, child filter, foreign filter empty, malformed cursor VALIDATION (FR-20; TR-04; D12)", async () => {

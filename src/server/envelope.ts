@@ -49,6 +49,22 @@ export function limitError(
   return { ok: false, error: { code: "LIMIT", message } };
 }
 
+/**
+ * CONFLICT 409 (SPEC §Contracts): reused `client_key` with different
+ * content, a stale `updated_at` edit, or a duplicate create. `fields` may
+ * carry structured conflict detail — e.g. a duplicate log create returns
+ * the EXISTING log id under `existingLogId` so the UI can open it.
+ */
+export function conflictError(
+  message: string,
+  fields?: Record<string, string>,
+): Envelope<never> {
+  return {
+    ok: false,
+    error: { code: "CONFLICT", message, ...(fields ? { fields } : {}) },
+  };
+}
+
 export function unauthenticatedError(
   message = "Sign in to continue.",
 ): Envelope<never> {

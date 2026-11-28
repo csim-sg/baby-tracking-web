@@ -72,6 +72,24 @@ function isTemplatePath(pathname: string): boolean {
   );
 }
 
+/**
+ * The bounded #26 log-route matcher (D1): `/app/logs` (history) and
+ * `/app/logs/<one segment>` (the $date editor) only. Deeper paths —
+ * including `/app/logs/2026-01-01/print`, which belongs to issue #27 and
+ * MUST stay unadmitted here — plus trailing-slash and multi-segment paths
+ * keep returning 404 JSON. Same fail-closed-by-enumeration contract as the
+ * template matcher.
+ */
+function isLogPath(pathname: string): boolean {
+  if (pathname === "/app/logs") {
+    return true;
+  }
+  const rest = pathname.slice("/app/logs/".length);
+  return (
+    pathname.startsWith("/app/logs/") && rest.length > 0 && !rest.includes("/")
+  );
+}
+
 /** Unknown subpaths under these prefixes stay inside the digital gate. */
 const DIGITAL_PREFIXES = [
   "/app/",
@@ -86,6 +104,7 @@ function isDigitalPath(pathname: string): boolean {
   return (
     DIGITAL_EXACT_PATHS.has(pathname) ||
     isTemplatePath(pathname) ||
+    isLogPath(pathname) ||
     DIGITAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
@@ -133,8 +152,12 @@ export default defineEventHandler(async (event) => {
   }
 
   // Ready: unknown subpaths never reach the renderer's catch-all. The
-  // bounded template routes are admitted exactly (issue #25).
-  if (!DIGITAL_EXACT_PATHS.has(pathname) && !isTemplatePath(pathname)) {
+  // bounded template (#25) and log (#26) routes are admitted exactly.
+  if (
+    !DIGITAL_EXACT_PATHS.has(pathname) &&
+    !isTemplatePath(pathname) &&
+    !isLogPath(pathname)
+  ) {
     return new Response(
       JSON.stringify({ error: "not_found", detail: "Page not found" }),
       {
@@ -149,7 +172,8 @@ export default defineEventHandler(async (event) => {
   if (
     pathname === "/app" ||
     pathname === "/app/settings" ||
-    isTemplatePath(pathname)
+    isTemplatePath(pathname) ||
+    isLogPath(pathname)
   ) {
     try {
       const session = await getAuthInstance().api.getSession({

@@ -68,6 +68,12 @@ function AppShell() {
               Dashboard
             </a>
             <a
+              href="/app/templates"
+              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            >
+              Templates
+            </a>
+            <a
               href="/app/settings"
               className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
             >

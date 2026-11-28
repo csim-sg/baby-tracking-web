@@ -53,6 +53,25 @@ const DIGITAL_EXACT_PATHS = new Set([
   "/verify-email",
 ]);
 
+/**
+ * The bounded #25 template-route matcher: `/app/templates` (list) and
+ * `/app/templates/<one segment>` (editor id) only. Every deeper or
+ * adjacent path (/app/templates/a/b, /app/templates/) stays an unknown
+ * digital subpath and keeps returning 404 JSON — the gate stays
+ * fail-closed by enumeration, not by prefix.
+ */
+function isTemplatePath(pathname: string): boolean {
+  if (pathname === "/app/templates") {
+    return true;
+  }
+  const rest = pathname.slice("/app/templates/".length);
+  return (
+    pathname.startsWith("/app/templates/") &&
+    rest.length > 0 &&
+    !rest.includes("/")
+  );
+}
+
 /** Unknown subpaths under these prefixes stay inside the digital gate. */
 const DIGITAL_PREFIXES = [
   "/app/",
@@ -66,6 +85,7 @@ const DIGITAL_PREFIXES = [
 function isDigitalPath(pathname: string): boolean {
   return (
     DIGITAL_EXACT_PATHS.has(pathname) ||
+    isTemplatePath(pathname) ||
     DIGITAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
@@ -102,24 +122,35 @@ export default defineEventHandler(async (event) => {
   const readiness = await getDigitalReadiness();
   if (!readiness.ready || readiness.launchDisabled) {
     // Fail-closed: the exact #22 gate responses, verbatim.
-    const { status, body } = gateResponseFor(surfaceForPath(pathname), readiness);
+    const { status, body } = gateResponseFor(
+      surfaceForPath(pathname),
+      readiness,
+    );
     return new Response(JSON.stringify(body), {
       status,
       headers: GATE_JSON_HEADERS,
     });
   }
 
-  // Ready: unknown subpaths never reach the renderer's catch-all.
-  if (!DIGITAL_EXACT_PATHS.has(pathname)) {
-    return new Response(JSON.stringify({ error: "not_found", detail: "Page not found" }), {
-      status: 404,
-      headers: GATE_JSON_HEADERS,
-    });
+  // Ready: unknown subpaths never reach the renderer's catch-all. The
+  // bounded template routes are admitted exactly (issue #25).
+  if (!DIGITAL_EXACT_PATHS.has(pathname) && !isTemplatePath(pathname)) {
+    return new Response(
+      JSON.stringify({ error: "not_found", detail: "Page not found" }),
+      {
+        status: 404,
+        headers: GATE_JSON_HEADERS,
+      },
+    );
   }
 
   // Session boundary for the app surface (real 302s; the route's beforeLoad
   // re-checks for defense in depth and client-side navigations).
-  if (pathname === "/app" || pathname === "/app/settings") {
+  if (
+    pathname === "/app" ||
+    pathname === "/app/settings" ||
+    isTemplatePath(pathname)
+  ) {
     try {
       const session = await getAuthInstance().api.getSession({
         headers: event.req.headers,

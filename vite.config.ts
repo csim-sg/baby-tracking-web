@@ -27,6 +27,12 @@ import tailwindcss from "@tailwindcss/vite";
 // - /api/auth/** stays fail-closed because no real endpoint exists on this
 //   stack (F4: auth runs through server functions, not an HTTP mount), and
 //   /api/stripe/webhook stays gated until billing (#29).
+// - /app/settings/export (issue #28): the `account.export` endpoint — a real
+//   JSON attachment with `Cache-Control: no-store` and a real 413 over the
+//   32 MB cap (FR-35), which a server function cannot deliver (D1). The
+//   digital gate middleware admits exactly this path (bounded matcher) and
+//   carries the unauthenticated 302; the handler re-checks readiness and the
+//   session itself (defense in depth, FR-13).
 const serverHandlers = [
   {
     route: "/**",
@@ -35,6 +41,10 @@ const serverHandlers = [
   },
   { route: "/healthz", handler: "./src/server/handlers/healthz.ts" },
   { route: "/readyz", handler: "./src/server/handlers/readyz.ts" },
+  {
+    route: "/app/settings/export",
+    handler: "./src/server/handlers/export.ts",
+  },
   {
     route: "/api/auth/**",
     handler: "./src/server/handlers/digital-fail-closed.ts",

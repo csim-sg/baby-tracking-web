@@ -1,8 +1,10 @@
 /**
- * /app settings (issue #24): the account-settings entry point — account
- * email display, password change (atomic credential write + full session
- * revocation), sign-out and sign-out-all (FR-08/FR-11). Export and account
- * deletion are later slices and are deliberately absent.
+ * /app settings (issue #24; export control added by issue #28): the
+ * account-settings entry point — account email display, password change
+ * (atomic credential write + full session revocation), sign-out,
+ * sign-out-all (FR-08/FR-11) and the JSON data export link (FR-35;
+ * `account.export`). Account deletion is a later slice (#31) and is
+ * deliberately absent.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -143,6 +145,30 @@ function SettingsPage() {
           {message && <Notice tone="error">{message}</Notice>}
           <SubmitButton pending={pending}>Change password</SubmitButton>
         </form>
+      </section>
+
+      <section aria-labelledby="export-heading" className="flex flex-col gap-4">
+        <h2
+          id="export-heading"
+          className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+        >
+          Export your data
+        </h2>
+        <p className="text-sm text-stone-600">
+          Download a JSON copy of your account email, children, templates,
+          logs and entries.
+        </p>
+        <div>
+          <a
+            href="/app/settings/export"
+            className="inline-block rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+          >
+            Download export (JSON)
+          </a>
+        </div>
+        <p className="text-xs text-stone-500">
+          The file is generated fresh on each download and is never cached.
+        </p>
       </section>
 
       <section aria-labelledby="sessions-heading" className="flex flex-col gap-4">

@@ -109,6 +109,17 @@ function isLogPrintPath(pathname: string): boolean {
   return date.length > 0 && !date.includes("/");
 }
 
+/**
+ * The bounded #28 export matcher: the EXACT path `/app/settings/export`
+ * only. Every other `/app/settings/*` subpath (`/app/settings/export/…`,
+ * `/app/settings/exportx`, `/app/settings/anything`) stays an unknown
+ * digital subpath and keeps returning 404 JSON when ready — the same
+ * fail-closed-by-enumeration contract as the sibling matchers.
+ */
+function isExportPath(pathname: string): boolean {
+  return pathname === "/app/settings/export";
+}
+
 /** Unknown subpaths under these prefixes stay inside the digital gate. */
 const DIGITAL_PREFIXES = [
   "/app/",
@@ -124,6 +135,7 @@ function isDigitalPath(pathname: string): boolean {
     DIGITAL_EXACT_PATHS.has(pathname) ||
     isTemplatePath(pathname) ||
     isLogPath(pathname) ||
+    isExportPath(pathname) ||
     DIGITAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
@@ -171,13 +183,14 @@ export default defineEventHandler(async (event) => {
   }
 
   // Ready: unknown subpaths never reach the renderer's catch-all. The
-  // bounded template (#25), log (#26) and filled-print (#27) routes are
-  // admitted exactly.
+  // bounded template (#25), log (#26), filled-print (#27) and export (#28)
+  // routes are admitted exactly.
   if (
     !DIGITAL_EXACT_PATHS.has(pathname) &&
     !isTemplatePath(pathname) &&
     !isLogPath(pathname) &&
-    !isLogPrintPath(pathname)
+    !isLogPrintPath(pathname) &&
+    !isExportPath(pathname)
   ) {
     return new Response(
       JSON.stringify({ error: "not_found", detail: "Page not found" }),
@@ -189,13 +202,16 @@ export default defineEventHandler(async (event) => {
   }
 
   // Session boundary for the app surface (real 302s; the route's beforeLoad
-  // re-checks for defense in depth and client-side navigations).
+  // re-checks for defense in depth and client-side navigations). The #28
+  // export endpoint is admitted here too: an unauthenticated request 302s
+  // to /sign-in with the LOCAL return path before the nitro handler runs.
   if (
     pathname === "/app" ||
     pathname === "/app/settings" ||
     isTemplatePath(pathname) ||
     isLogPath(pathname) ||
-    isLogPrintPath(pathname)
+    isLogPrintPath(pathname) ||
+    isExportPath(pathname)
   ) {
     try {
       const session = await getAuthInstance().api.getSession({
@@ -215,6 +231,8 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // Ready exact page: fall through to the renderer.
+  // Ready exact page: fall through. Exact document pages render; the #28
+  // export path continues to its registered nitro handler (vite.config.ts),
+  // which re-checks readiness and the session.
   return undefined;
 });

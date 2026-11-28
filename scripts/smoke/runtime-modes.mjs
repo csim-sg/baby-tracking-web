@@ -378,6 +378,41 @@ async function runRouteChecks() {
         `location ${ctx.response.headers.get("location")}`,
       );
     });
+    // #28: the export endpoint is admitted when ready; an unauthenticated
+    // request must 302 to /sign-in with the LOCAL return path like the
+    // other /app routes (never 404, never the document).
+    const exportRedirect = await checkRoute(
+      "GET /app/settings/export unauthenticated",
+      "/app/settings/export",
+      null,
+      (ctx, assert) => {
+        assert(
+          [302, 303, 307, 308].includes(ctx.response.status),
+          `status ${ctx.response.status} — the export route must redirect to /sign-in when unauthenticated`,
+        );
+        assert(
+          (ctx.response.headers.get("location") ?? "").includes(
+            `/sign-in?return=${encodeURIComponent("/app/settings/export")}`,
+          ),
+          `location ${ctx.response.headers.get("location")}`,
+        );
+        assert(
+          (ctx.response.headers.get("cache-control") ?? "") === "no-store",
+          "the redirect must not be cacheable",
+        );
+      },
+    );
+    // Adjacent export subpaths stay UNADMITTED: the gate answers 404 JSON
+    // even when ready — never the renderer's catch-all, never the document.
+    const exportAdjacent = await checkRoute(
+      "GET /app/settings/export/extra unauthenticated",
+      "/app/settings/export/extra",
+      null,
+      (ctx, assert) => {
+        const parsed = expectJsonWithStatus(404)(ctx, assert);
+        if (parsed) assert(parsed.error === "not_found", `error ${parsed.error}`);
+      },
+    );
     // #27: the filled-print route is admitted when ready; an unauthenticated
     // request must 302 to /sign-in like the other /app routes (never 404).
     const printRedirect = await checkRoute(
@@ -415,12 +450,15 @@ async function runRouteChecks() {
       const parsed = expectJsonWithStatus(503)(ctx, assert);
       if (parsed) assert(parsed.error === "digital_unavailable", `error ${parsed.error}`);
     });
-    void [authPage, appRedirect, printRedirect, appSplat, webhookGate, apiAuthGate];
+    void [authPage, appRedirect, printRedirect, exportRedirect, exportAdjacent, appSplat, webhookGate, apiAuthGate];
   } else {
     const expectDigital = expectJsonWithStatus(expected.digital);
     const digitalPaths = [
       "/app",
       "/app/settings",
+      // #28 export route: admitted when ready + authenticated, but it fails
+      // closed here like every digital path when the surface is not ready.
+      "/app/settings/export",
       "/app/unknown-subpage",
       // #26/#27 log routes: admitted when ready + authenticated, but every
       // digital path (including /app/logs/<date>/print) still fails closed

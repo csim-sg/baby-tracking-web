@@ -405,6 +405,13 @@ async function runRouteChecks() {
       "/app",
       "/app/settings",
       "/app/unknown-subpage",
+      // #26 log routes: admitted when ready, but every digital path fails
+      // closed here — including /app/logs/<date>/print, which stays
+      // unadmitted for #27 (404 JSON when ready, gate JSON when not).
+      "/app/logs",
+      "/app/logs/2026-01-31",
+      "/app/logs/2026-01-31/print",
+      "/app/logs/a/b",
       "/sign-in",
       "/sign-in/unknown-subpage",
       "/sign-up",

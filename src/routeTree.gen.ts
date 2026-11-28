@@ -19,6 +19,8 @@ import { Route as ResetPasswordIndexRouteImport } from './routes/reset-password/
 import { Route as SignInIndexRouteImport } from './routes/sign-in/index'
 import { Route as SignUpIndexRouteImport } from './routes/sign-up/index'
 import { Route as VerifyEmailIndexRouteImport } from './routes/verify-email/index'
+import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
+import { Route as AppLogsDateRouteImport } from './routes/app/logs/$date'
 import { Route as AppTemplatesIndexRouteImport } from './routes/app/templates/index'
 import { Route as AppTemplatesIdRouteImport } from './routes/app/templates/$id'
 
@@ -72,6 +74,16 @@ const VerifyEmailIndexRoute = VerifyEmailIndexRouteImport.update({
   path: '/verify-email/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppLogsIndexRoute = AppLogsIndexRouteImport.update({
+  id: '/logs/',
+  path: '/logs/',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppLogsDateRoute = AppLogsDateRouteImport.update({
+  id: '/logs/$date',
+  path: '/logs/$date',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppTemplatesIndexRoute = AppTemplatesIndexRouteImport.update({
   id: '/templates/',
   path: '/templates/',
@@ -94,7 +106,9 @@ export interface FileRoutesByFullPath {
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/verify-email/': typeof VerifyEmailIndexRoute
+  '/app/logs/$date': typeof AppLogsDateRoute
   '/app/templates/$id': typeof AppTemplatesIdRoute
+  '/app/logs/': typeof AppLogsIndexRoute
   '/app/templates/': typeof AppTemplatesIndexRoute
 }
 export interface FileRoutesByTo {
@@ -107,7 +121,9 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInIndexRoute
   '/sign-up': typeof SignUpIndexRoute
   '/verify-email': typeof VerifyEmailIndexRoute
+  '/app/logs/$date': typeof AppLogsDateRoute
   '/app/templates/$id': typeof AppTemplatesIdRoute
+  '/app/logs': typeof AppLogsIndexRoute
   '/app/templates': typeof AppTemplatesIndexRoute
 }
 export interface FileRoutesById {
@@ -122,7 +138,9 @@ export interface FileRoutesById {
   '/sign-in/': typeof SignInIndexRoute
   '/sign-up/': typeof SignUpIndexRoute
   '/verify-email/': typeof VerifyEmailIndexRoute
+  '/app/logs/$date': typeof AppLogsDateRoute
   '/app/templates/$id': typeof AppTemplatesIdRoute
+  '/app/logs/': typeof AppLogsIndexRoute
   '/app/templates/': typeof AppTemplatesIndexRoute
 }
 export interface FileRouteTypes {
@@ -138,7 +156,9 @@ export interface FileRouteTypes {
     | '/sign-in/'
     | '/sign-up/'
     | '/verify-email/'
+    | '/app/logs/$date'
     | '/app/templates/$id'
+    | '/app/logs/'
     | '/app/templates/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -151,7 +171,9 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/verify-email'
+    | '/app/logs/$date'
     | '/app/templates/$id'
+    | '/app/logs'
     | '/app/templates'
   id:
     | '__root__'
@@ -165,7 +187,9 @@ export interface FileRouteTypes {
     | '/sign-in/'
     | '/sign-up/'
     | '/verify-email/'
+    | '/app/logs/$date'
     | '/app/templates/$id'
+    | '/app/logs/'
     | '/app/templates/'
   fileRoutesById: FileRoutesById
 }
@@ -252,6 +276,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerifyEmailIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/logs/': {
+      id: '/app/logs/'
+      path: '/logs'
+      fullPath: '/app/logs/'
+      preLoaderRoute: typeof AppLogsIndexRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/app/logs/$date': {
+      id: '/app/logs/$date'
+      path: '/logs/$date'
+      fullPath: '/app/logs/$date'
+      preLoaderRoute: typeof AppLogsDateRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/app/templates/': {
       id: '/app/templates/'
       path: '/templates'
@@ -272,14 +310,18 @@ declare module '@tanstack/react-router' {
 interface AppRouteRouteChildren {
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppLogsDateRoute: typeof AppLogsDateRoute
   AppTemplatesIdRoute: typeof AppTemplatesIdRoute
+  AppLogsIndexRoute: typeof AppLogsIndexRoute
   AppTemplatesIndexRoute: typeof AppTemplatesIndexRoute
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
+  AppLogsDateRoute: AppLogsDateRoute,
   AppTemplatesIdRoute: AppTemplatesIdRoute,
+  AppLogsIndexRoute: AppLogsIndexRoute,
   AppTemplatesIndexRoute: AppTemplatesIndexRoute,
 }
 

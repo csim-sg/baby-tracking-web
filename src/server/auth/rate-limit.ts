@@ -156,6 +156,16 @@ export const RATE_LIMIT_POLICIES = {
   "password-reset": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
   "verification-resend": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
   "password-change": { ip: { limit: 10, windowSeconds: 60 * 10 }, identifier: { limit: 5, windowSeconds: 60 * 10 } },
+  /**
+   * Entry writes (issue #26; D13 — ADR-002 §1 control 2 names entry writes
+   * in the limiter mandate; SPEC §Security: "entry writes have independent
+   * limits"). Budgets are far above interactive logging — the 300-per-log
+   * cap bounds a whole day, so 30 entries per 10 minutes per account
+   * covers any real burst while containing abuse; the IP budget absorbs a
+   * family sharing one egress address. No log/template policy exists: the
+   * ADR does not name them (D13).
+   */
+  "entry-write": { ip: { limit: 90, windowSeconds: 60 * 10 }, identifier: { limit: 30, windowSeconds: 60 * 10 } },
 } as const;
 
 export type RateLimitedAction = keyof typeof RATE_LIMIT_POLICIES;

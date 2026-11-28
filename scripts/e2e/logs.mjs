@@ -16,9 +16,9 @@
 // completes without verification, then sign-in issues the session.
 //
 // Phase `main` covers: the fail-closed gate for the new log routes while
-// unauthenticated (302 to sign-in with a LOCAL return path) and the
-// bounded 404 for non-admitted subpaths (incl. /app/logs/<date>/print,
-// which stays unadmitted for #27); malformed $date rendering a validation
+// unauthenticated (302 to sign-in with a LOCAL return path, including the
+// #27 print route) and the bounded 404 for non-admitted subpaths;
+// malformed $date rendering a validation
 // message; create-from-template via the editor; the duplicate-create race
 // (two tabs, CONFLICT 409 with the existing id → the UI opens it, FR-16);
 // entry add with the pending indicator appearing well under 100 ms
@@ -216,14 +216,19 @@ async function main() {
       (editorGate.response.headers.get("location") ?? "").includes("/sign-in?return="),
     `status ${editorGate.response.status}`,
   );
-  for (const path of [
-    `/app/logs/${today}/print`,
-    "/app/logs/a/b",
-    "/app/logs/",
-  ]) {
+  const printGate = await fetchRoute(`/app/logs/${today}/print`);
+  check(
+    "unauthenticated /app/logs/<date>/print → 302 to sign-in (admitted by #27; session boundary)",
+    printGate.response.status === 302 &&
+      (printGate.response.headers.get("location") ?? "").includes(
+        `/sign-in?return=${encodeURIComponent(`/app/logs/${today}/print`)}`,
+      ),
+    `status ${printGate.response.status} location ${printGate.response.headers.get("location")}`,
+  );
+  for (const path of ["/app/logs/a/b", "/app/logs/"]) {
     const unknown = await fetchRoute(path);
     check(
-      `unadmitted digital subpath ${path} → 404 JSON (never the 200 HTML catch-all; print is #27)`,
+      `unadmitted digital subpath ${path} → 404 JSON (never the 200 HTML catch-all)`,
       unknown.response.status === 404 &&
         unknown.contentType.includes("application/json") &&
         !unknown.body.includes("googletagmanager"),

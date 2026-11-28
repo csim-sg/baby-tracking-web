@@ -903,6 +903,286 @@
   .item-legend {
     justify-content: flex-end;
   }
+
+  /* --- Filled-log print view (#27; FR-23) -------------------------------------
+   * New class names only (ADR-001): the sheet subtree reuses the existing
+   * semantic sheet classes untouched; these rules style only the print-local
+   * pieces — the per-entry grid markers, the "None" initials fallbacks, and
+   * the chronological list that lives OUTSIDE .paper-wrap so it paginates
+   * onto continuation pages instead of clipping. The /app-shell geometry
+   * resets are scoped by .log-print-root (the print route renders inside the
+   * shell; generated parent confirmed in src/routeTree.gen.ts), so `/` and
+   * every other page never match them.
+   * ------------------------------------------------------------------------ */
+
+  /* Entry markers: one dot per entry (FR-23 "a marker per entry"). The
+   * marks render inside an ABSOLUTELY POSITIONED, height-neutral overlay
+   * (`.print-entry-cell` carries `position: relative`): normal-flow stacks
+   * grow a cell's min-content height and redistribute the table's fixed
+   * 181 mm, which clipped concentrated stacks and distorted every other
+   * row (review loop 1 finding 7245907904; tech-lead measurements
+   * 7246136435). The overlay is invariant per tier, so even the FR-18
+   * worst case — all 300 entries in one cell of a 16-row sheet — leaves
+   * the sheet geometry untouched. */
+  .print-entry-cell {
+    position: relative;
+  }
+
+  .print-entry-overlay {
+    position: absolute;
+    inset: 0.3mm;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.7mm;
+  }
+
+  .print-entry-marker {
+    width: 2.8mm;
+    height: 2.8mm;
+    border-radius: 50%;
+    background: #000;
+    flex: none;
+  }
+
+  /* Medium tier (4–8 entries in one cell): one centred column of 1 mm
+   * marks with ≥0.3 mm gaps (8 × 1 mm + 7 × 0.3 mm = 10.1 mm inside the
+   * ~10.3 mm overlay) — larger marks stay wherever occupancy permits. */
+  .print-entry-overlay-medium {
+    gap: 0.3mm;
+  }
+
+  .print-entry-overlay-medium .print-entry-marker {
+    width: 1mm;
+    height: 1mm;
+  }
+
+  /* Dense tier (9–300 entries, the FR-18 cap): the overlay hosts ONE
+   * inline SVG (`print-entry-svg`, geometry from src/domain/log-print.ts:
+   * 19 × 16 lattice, 0.36 mm ≈1 pt marks, ≥0.15 mm gaps — the measured
+   * physical ceiling for 300 separated marks in this cell). The SVG keeps
+   * each circle's exact fractional coordinate in the emitted PDF: the
+   * equivalent CSS boxes are size-snapped to whole CSS px by Chrome's
+   * print pipeline, and the snapped 2 px dots touch at this pitch (measured:
+   * 300 marks fuse into chains; the SVG rasterizes 300/300 separated at
+   * 300 dpi). `.print-entry-overlay-dense` stays on the wrapper as the
+   * tier class the tests assert. Nothing smaller, no aggregation: each
+   * entry keeps its own mark. */
+  .print-entry-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  @media print {
+    .print-entry-svg {
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
+  }
+
+  @media screen {
+    .print-entry-overlay {
+      gap: 0.2cqw;
+    }
+    .print-entry-marker {
+      width: 0.8cqw;
+      height: 0.8cqw;
+    }
+    .print-entry-overlay-medium {
+      gap: 0.08cqw;
+    }
+    .print-entry-overlay-medium .print-entry-marker {
+      width: 0.28cqw;
+      height: 0.28cqw;
+    }
+    /* The dense SVG lattice carries its own mm viewBox geometry, so it
+     * scales identically in screen preview and print output. */
+  }
+
+  @media print {
+    .print-entry-marker {
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
+  }
+
+  /* The "None" initials fallbacks — the print-local equivalents of `/`'s
+   * utility styling, which must stay out of the sheet subtree (ADR-001). */
+  .print-legend-initials {
+    font-family: var(--font-display);
+    font-weight: 800;
+  }
+
+  .print-item-initials {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    font-family: var(--font-display);
+    font-weight: 800;
+  }
+
+  @media screen {
+    .print-legend-initials {
+      font-size: 0.62cqw;
+    }
+    .print-item-initials {
+      font-size: 0.71cqw;
+    }
+  }
+
+  @media print {
+    .print-legend-initials {
+      font-size: 7px;
+    }
+    .print-item-initials {
+      font-size: 8px;
+    }
+  }
+
+  /* The chronological record: ruled rows in normal flow after the sheet
+   * box. Rows are PLAIN BLOCK boxes with inline-block cells (NOT table rows
+   * or grid containers): Chromium 158 print fragmentation ignores
+   * break-inside: avoid on table rows and grid containers (observed: both
+   * split rows across page breaks), while monolithic block boxes honor it
+   * reliably — the row moves whole to the next page. font-size: 0 kills the
+   * inter-inline-block whitespace so the columns stay ruled. */
+  .print-log-list {
+    margin-top: 12px;
+  }
+
+  .print-log-title {
+    margin: 0 0 8px;
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 800;
+    color: #293b39;
+  }
+
+  .print-log-table {
+    width: 100%;
+    border: 0.25mm solid #000;
+  }
+
+  .print-log-head,
+  .print-log-row {
+    break-inside: avoid;
+    font-size: 0;
+  }
+
+  .print-log-head {
+    background: #f4f6f0;
+    color: #68776b;
+    font-weight: 700;
+  }
+
+  .print-log-cell {
+    display: inline-block;
+    vertical-align: top;
+    box-sizing: border-box;
+    border-right: 0.25mm solid #000;
+    border-bottom: 0.25mm solid #000;
+    padding: 1.2mm 1.6mm;
+    font-size: 9px;
+    line-height: 1.35;
+    text-align: left;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .print-log-head > .print-log-cell:last-child,
+  .print-log-row > .print-log-cell:last-child {
+    border-right: 0;
+  }
+
+  .print-log-row:last-child > .print-log-cell {
+    border-bottom: 0;
+  }
+
+  .print-log-time {
+    width: 16mm;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .print-log-item {
+    width: 42mm;
+  }
+
+  .print-log-value {
+    width: 45mm;
+  }
+
+  .print-log-note {
+    width: calc(100% - 103mm);
+  }
+
+  .print-log-unplaced-note {
+    margin: 6px 0 0;
+    font-size: 9px;
+    color: #738673;
+  }
+
+  @media screen {
+    .print-log-time {
+      width: 64px;
+    }
+    .print-log-item {
+      width: 160px;
+    }
+    .print-log-value {
+      width: 170px;
+    }
+    .print-log-note {
+      width: calc(100% - 394px);
+    }
+    .print-log-cell {
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+  }
+
+  @media print {
+    /* The print page renders inside the /app shell (route nesting), whose
+     * screen chrome is utility-owned. When the print page is present, hide
+     * the chrome and cancel the shell container geometry so the fixed
+     * 297 × 210 mm sheet lays out full-bleed exactly like `/`'s sheet, with
+     * the chronological list starting on a fresh page. The scope is keyed on
+     * the print-page class, so `/` and every other /app page never match
+     * (ADR-001 keeps `print:` utilities off shared ancestors). The
+     * declarations carry `!important` because Tailwind's `utilities` layer
+     * outranks this components layer: without it, the shell's own
+     * `max-w-3xl px-4 py-8 min-h-screen` utilities would win on the very
+     * elements being reset (observed: 32px sheet offset breaking the
+     * one-page sheet). */
+    body:has(.log-print-root) > div {
+      min-height: 0 !important;
+      background: white !important;
+    }
+    body:has(.log-print-root) > div > header,
+    body:has(.log-print-root) > div > footer {
+      display: none !important;
+    }
+    body:has(.log-print-root) > div > main {
+      max-width: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .log-print-sheet {
+      break-after: page;
+    }
+    .print-log-list {
+      margin: 0;
+      padding: 0 5mm 5mm;
+    }
+    .print-log-head,
+    .print-log-row {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+  }
 }
 
 /* Full-bleed A4 landscape layout (singular unlayered @page) */

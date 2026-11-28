@@ -74,11 +74,10 @@ function isTemplatePath(pathname: string): boolean {
 
 /**
  * The bounded #26 log-route matcher (D1): `/app/logs` (history) and
- * `/app/logs/<one segment>` (the $date editor) only. Deeper paths —
- * including `/app/logs/2026-01-01/print`, which belongs to issue #27 and
- * MUST stay unadmitted here — plus trailing-slash and multi-segment paths
- * keep returning 404 JSON. Same fail-closed-by-enumeration contract as the
- * template matcher.
+ * `/app/logs/<one segment>` (the $date editor) only. Deeper or
+ * trailing-slash paths keep returning 404 JSON — except the exact print
+ * path below, which #27 admits with its own bounded matcher. Same
+ * fail-closed-by-enumeration contract as the template matcher.
  */
 function isLogPath(pathname: string): boolean {
   if (pathname === "/app/logs") {
@@ -88,6 +87,26 @@ function isLogPath(pathname: string): boolean {
   return (
     pathname.startsWith("/app/logs/") && rest.length > 0 && !rest.includes("/")
   );
+}
+
+/**
+ * The bounded #27 filled-print matcher: `/app/logs/<one segment>/print`
+ * only. `/app/logs/print` (a one-segment $date value, never matched as
+ * print), `/app/logs/<date>/print/` (trailing slash), `/app/logs/<date>/
+ * print/x` and `/app/logs//print` all stay UNADMITTED here and keep their
+ * 404 JSON. Same fail-closed-by-enumeration contract as the sibling
+ * matchers.
+ */
+function isLogPrintPath(pathname: string): boolean {
+  if (!pathname.startsWith("/app/logs/")) {
+    return false;
+  }
+  const rest = pathname.slice("/app/logs/".length);
+  if (!rest.endsWith("/print")) {
+    return false;
+  }
+  const date = rest.slice(0, -"/print".length);
+  return date.length > 0 && !date.includes("/");
 }
 
 /** Unknown subpaths under these prefixes stay inside the digital gate. */
@@ -152,11 +171,13 @@ export default defineEventHandler(async (event) => {
   }
 
   // Ready: unknown subpaths never reach the renderer's catch-all. The
-  // bounded template (#25) and log (#26) routes are admitted exactly.
+  // bounded template (#25), log (#26) and filled-print (#27) routes are
+  // admitted exactly.
   if (
     !DIGITAL_EXACT_PATHS.has(pathname) &&
     !isTemplatePath(pathname) &&
-    !isLogPath(pathname)
+    !isLogPath(pathname) &&
+    !isLogPrintPath(pathname)
   ) {
     return new Response(
       JSON.stringify({ error: "not_found", detail: "Page not found" }),
@@ -173,7 +194,8 @@ export default defineEventHandler(async (event) => {
     pathname === "/app" ||
     pathname === "/app/settings" ||
     isTemplatePath(pathname) ||
-    isLogPath(pathname)
+    isLogPath(pathname) ||
+    isLogPrintPath(pathname)
   ) {
     try {
       const session = await getAuthInstance().api.getSession({

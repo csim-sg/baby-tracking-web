@@ -23,6 +23,7 @@ import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
 import { Route as AppLogsDateRouteImport } from './routes/app/logs/$date'
 import { Route as AppTemplatesIndexRouteImport } from './routes/app/templates/index'
 import { Route as AppTemplatesIdRouteImport } from './routes/app/templates/$id'
+import { Route as AppLogsDatePrintRouteImport } from './routes/app/logs/$date_/print'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -94,6 +95,11 @@ const AppTemplatesIdRoute = AppTemplatesIdRouteImport.update({
   path: '/templates/$id',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppLogsDatePrintRoute = AppLogsDatePrintRouteImport.update({
+  id: '/logs/$date_/print',
+  path: '/logs/$date/print',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -110,6 +116,7 @@ export interface FileRoutesByFullPath {
   '/app/templates/$id': typeof AppTemplatesIdRoute
   '/app/logs/': typeof AppLogsIndexRoute
   '/app/templates/': typeof AppTemplatesIndexRoute
+  '/app/logs/$date/print': typeof AppLogsDatePrintRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -125,6 +132,7 @@ export interface FileRoutesByTo {
   '/app/templates/$id': typeof AppTemplatesIdRoute
   '/app/logs': typeof AppLogsIndexRoute
   '/app/templates': typeof AppTemplatesIndexRoute
+  '/app/logs/$date/print': typeof AppLogsDatePrintRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/app/templates/$id': typeof AppTemplatesIdRoute
   '/app/logs/': typeof AppLogsIndexRoute
   '/app/templates/': typeof AppTemplatesIndexRoute
+  '/app/logs/$date_/print': typeof AppLogsDatePrintRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/app/templates/$id'
     | '/app/logs/'
     | '/app/templates/'
+    | '/app/logs/$date/print'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/app/templates/$id'
     | '/app/logs'
     | '/app/templates'
+    | '/app/logs/$date/print'
   id:
     | '__root__'
     | '/'
@@ -191,6 +202,7 @@ export interface FileRouteTypes {
     | '/app/templates/$id'
     | '/app/logs/'
     | '/app/templates/'
+    | '/app/logs/$date_/print'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -304,6 +316,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTemplatesIdRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/app/logs/$date_/print': {
+      id: '/app/logs/$date_/print'
+      path: '/logs/$date/print'
+      fullPath: '/app/logs/$date/print'
+      preLoaderRoute: typeof AppLogsDatePrintRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
   }
 }
 
@@ -314,6 +333,7 @@ interface AppRouteRouteChildren {
   AppTemplatesIdRoute: typeof AppTemplatesIdRoute
   AppLogsIndexRoute: typeof AppLogsIndexRoute
   AppTemplatesIndexRoute: typeof AppTemplatesIndexRoute
+  AppLogsDatePrintRoute: typeof AppLogsDatePrintRoute
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
@@ -323,6 +343,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppTemplatesIdRoute: AppTemplatesIdRoute,
   AppLogsIndexRoute: AppLogsIndexRoute,
   AppTemplatesIndexRoute: AppTemplatesIndexRoute,
+  AppLogsDatePrintRoute: AppLogsDatePrintRoute,
 }
 
 const AppRouteRouteWithChildren = AppRouteRoute._addFileChildren(

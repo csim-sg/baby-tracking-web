@@ -915,12 +915,26 @@
    * every other page never match them.
    * ------------------------------------------------------------------------ */
 
-  /* Entry markers: one dot per entry, stacked in server order inside the
-   * item/hour cell (FR-23 "a marker per entry"). */
-  .print-entry-stack {
+  /* Entry markers: one dot per entry (FR-23 "a marker per entry"). The
+   * marks render inside an ABSOLUTELY POSITIONED, height-neutral overlay
+   * (`.print-entry-cell` carries `position: relative`): normal-flow stacks
+   * grow a cell's min-content height and redistribute the table's fixed
+   * 181 mm, which clipped concentrated stacks and distorted every other
+   * row (review loop 1 finding 7245907904; tech-lead measurements
+   * 7246136435). The overlay is invariant per tier, so even the FR-18
+   * worst case — all 300 entries in one cell of a 16-row sheet — leaves
+   * the sheet geometry untouched. */
+  .print-entry-cell {
+    position: relative;
+  }
+
+  .print-entry-overlay {
+    position: absolute;
+    inset: 0.3mm;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 0.7mm;
   }
 
@@ -929,16 +943,62 @@
     height: 2.8mm;
     border-radius: 50%;
     background: #000;
+    flex: none;
+  }
+
+  /* Medium tier (4–8 entries in one cell): one centred column of 1 mm
+   * marks with ≥0.3 mm gaps (8 × 1 mm + 7 × 0.3 mm = 10.1 mm inside the
+   * ~10.3 mm overlay) — larger marks stay wherever occupancy permits. */
+  .print-entry-overlay-medium {
+    gap: 0.3mm;
+  }
+
+  .print-entry-overlay-medium .print-entry-marker {
+    width: 1mm;
+    height: 1mm;
+  }
+
+  /* Dense tier (9–300 entries, the FR-18 cap): the overlay hosts ONE
+   * inline SVG (`print-entry-svg`, geometry from src/domain/log-print.ts:
+   * 19 × 16 lattice, 0.36 mm ≈1 pt marks, ≥0.15 mm gaps — the measured
+   * physical ceiling for 300 separated marks in this cell). The SVG keeps
+   * each circle's exact fractional coordinate in the emitted PDF: the
+   * equivalent CSS boxes are size-snapped to whole CSS px by Chrome's
+   * print pipeline, and the snapped 2 px dots touch at this pitch (measured:
+   * 300 marks fuse into chains; the SVG rasterizes 300/300 separated at
+   * 300 dpi). `.print-entry-overlay-dense` stays on the wrapper as the
+   * tier class the tests assert. Nothing smaller, no aggregation: each
+   * entry keeps its own mark. */
+  .print-entry-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  @media print {
+    .print-entry-svg {
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
   }
 
   @media screen {
-    .print-entry-stack {
+    .print-entry-overlay {
       gap: 0.2cqw;
     }
     .print-entry-marker {
       width: 0.8cqw;
       height: 0.8cqw;
     }
+    .print-entry-overlay-medium {
+      gap: 0.08cqw;
+    }
+    .print-entry-overlay-medium .print-entry-marker {
+      width: 0.28cqw;
+      height: 0.28cqw;
+    }
+    /* The dense SVG lattice carries its own mm viewBox geometry, so it
+     * scales identically in screen preview and print output. */
   }
 
   @media print {

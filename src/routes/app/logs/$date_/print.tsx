@@ -49,7 +49,12 @@ import {
 } from "lucide-react";
 
 import { isUuidShape, validateLogDate } from "../../../../domain/care-values";
-import { placeEntriesForPrint } from "../../../../domain/log-print";
+import {
+  denseLatticePosition,
+  DENSE_LATTICE_VIEWBOX_MM,
+  markerTier,
+  placeEntriesForPrint,
+} from "../../../../domain/log-print";
 import { ICON_KEYS, NO_ICON } from "../../../../domain/sheet-config";
 import type { LogView } from "../../../../server/care/logs";
 import { getLogFn } from "../../../../server/care/logs-fns";
@@ -350,22 +355,66 @@ function FilledPrintSheet({ log }: { log: LogView }) {
                         const cellEntries = placement.cells[index]?.[hour];
                         return (
                           <td
-                            className="tracking-cell"
+                            className={`tracking-cell${
+                              cellEntries ? " print-entry-cell" : ""
+                            }`}
                             key={`${item.label}-${hour}`}
                             style={{ backgroundColor: "transparent" }}
                             data-item={index}
                             data-hour={hour}
                           >
                             {cellEntries && (
-                              <span className="print-entry-stack">
-                                {cellEntries.map((entry) => (
-                                  <i
-                                    key={entry.id}
-                                    className="print-entry-marker"
-                                    data-entry-id={entry.id}
+                              /* Height-neutral overlay (review loop 1
+                               * rework): the marks are absolutely
+                               * positioned inside the fixed cell, tiered
+                               * by count, so even all 300 entries in one
+                               * cell never change the sheet's row
+                               * geometry and every entry keeps its own
+                               * individually discernible marker (FR-23;
+                               * strategist 7245931471/7246160377). The
+                               * dense tier draws one inline SVG so the
+                               * emitted PDF keeps the exact fractional
+                               * circle coordinates — see
+                               * src/domain/log-print.ts for why the CSS
+                               * boxes fuse at this density. */
+                              <span
+                                className={`print-entry-overlay print-entry-overlay-${markerTier(
+                                  cellEntries.length,
+                                )}`}
+                              >
+                                {markerTier(cellEntries.length) ===
+                                "dense" ? (
+                                  <svg
+                                    className="print-entry-svg"
+                                    viewBox={`0 0 ${DENSE_LATTICE_VIEWBOX_MM.width} ${DENSE_LATTICE_VIEWBOX_MM.height}`}
+                                    preserveAspectRatio="none"
                                     aria-hidden="true"
-                                  />
-                                ))}
+                                  >
+                                    {cellEntries.map((entry, entryIndex) => {
+                                      const position =
+                                        denseLatticePosition(entryIndex);
+                                      return (
+                                        <circle
+                                          key={entry.id}
+                                          className="print-entry-marker"
+                                          data-entry-id={entry.id}
+                                          cx={position.cx}
+                                          cy={position.cy}
+                                          r="0.18"
+                                        />
+                                      );
+                                    })}
+                                  </svg>
+                                ) : (
+                                  cellEntries.map((entry) => (
+                                    <i
+                                      key={entry.id}
+                                      className="print-entry-marker"
+                                      data-entry-id={entry.id}
+                                      aria-hidden="true"
+                                    />
+                                  ))
+                                )}
                               </span>
                             )}
                           </td>

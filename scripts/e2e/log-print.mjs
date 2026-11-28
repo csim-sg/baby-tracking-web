@@ -25,11 +25,30 @@
 // sheet exactly on page 1, no trailing blank page, and no list row split
 // across a page boundary — plus the TR-02 render-time measurement (server
 // response and print-media layout, both ≤ 2 s) and screenshots.
+//
+// Review loop 1 rework (PR #50 finding 7245907904): dense-concentration
+// coverage. A 16-item snapshot log with ALL 300 entries (the FR-18 cap) in
+// ONE item/hour cell, and a second 16-item log whose cells hold 1 / 2 / 3 /
+// 8 entries to exercise every tier boundary. Both prove the height-neutral
+// marker overlay keeps the sheet geometry intact (every marker inside its
+// cell, no two marker rectangles intersecting, 16 row heights uniform
+// within ±0.5 mm, table within the existing ~193 mm geometry) and the
+// chronological list stays complete. The concentrated PDF is rasterized at
+// 300 dpi (environment poppler) and its dense cell is count-verified to
+// hold exactly 300 individually separated marks — the strategist's
+// condition (issue #27 comment 7246160377): DOM rectangles alone are not
+// print-output evidence.
 import { parseArgs } from "node:util";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 import { parsePdfSummary } from "../../scripts/parity/pdfbytes.mjs";
+import {
+  countDarkComponents,
+  cropImage,
+  rasterizePdfPage,
+  writePng,
+} from "./pdf-raster.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -138,10 +157,13 @@ async function createChildViaUi(page, nickname) {
   );
 }
 
-/** Opens /app/logs/<date>?child=… and creates the log from the first template. */
-async function createLogViaUi(page, date, childId) {
+/** Opens /app/logs/<date>?child=… and creates the log from a template. */
+async function createLogViaUi(page, date, childId, templateId) {
   await page.goto(`${baseUrl}/app/logs/${date}?child=${childId}`, { waitUntil: "load" });
   await page.waitForSelector("#new-log-template-select", { timeout: 20000 });
+  if (templateId) {
+    await page.selectOption("#new-log-template-select", templateId);
+  }
   await page.click('button:has-text("Create log")');
   await page.waitForSelector("#add-time-0", { timeout: 20000 });
 }
@@ -218,6 +240,134 @@ async function measurePrintLayout(page) {
 
 const ROW_TIME_PATTERN = /^\s*\d{2}:\d{2}\s/;
 
+/* --- Height-neutral overlay geometry checks (loop-1 rework) --------------- */
+
+const PX_PER_MM = 96 / 25.4; // CSS px per mm (print units are 96 dpi CSS)
+const EXPECTED_TABLE_HEIGHT_MM = 193; // 210 - print-day padding 8 - head 8 - margin 1
+const ROW_TOLERANCE_MM = 0.5;
+const RASTER_DPI = 300;
+const RASTER_PER_CSS_PX = RASTER_DPI / 96;
+
+function rectsIntersect(a, b) {
+  return (
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+  );
+}
+
+function rectInside(inner, outer, epsilon = 0.01) {
+  return (
+    inner.x >= outer.x - epsilon &&
+    inner.y >= outer.y - epsilon &&
+    inner.x + inner.w <= outer.x + outer.w + epsilon &&
+    inner.y + inner.h <= outer.y + outer.h + epsilon
+  );
+}
+
+/**
+ * Print-media measurements of the marker overlay and sheet geometry:
+ * every marker's document-space rect, its cell rect and overlay tier, plus
+ * the 16 body-row heights and the table box (document-space px).
+ */
+async function measureMarkerGeometry(page) {
+  return page.evaluate(() => {
+    const dx = window.scrollX;
+    const dy = window.scrollY;
+    const rect = (element) => {
+      const box = element.getBoundingClientRect();
+      return { x: box.x + dx, y: box.y + dy, w: box.width, h: box.height };
+    };
+    const table = document.querySelector(".tracking-table");
+    return {
+      markers: [...document.querySelectorAll(".print-entry-marker")].map(
+        (marker) => {
+          const td = marker.closest("td");
+          return {
+            id: marker.dataset.entryId,
+            cell: `${td.dataset.item}:${td.dataset.hour}`,
+            // The tier class lives on the overlay span (dense markers are
+            // SVG circles inside the overlay's <svg>), and className is an
+            // SVGAnimatedString on SVG elements — read attributes.
+            overlay:
+              marker.closest(".print-entry-overlay")?.getAttribute("class") ??
+              "",
+            marker: rect(marker),
+            cellRect: rect(td),
+          };
+        },
+      ),
+      rowHeights: [
+        ...document.querySelectorAll(".tracking-table tbody tr"),
+      ].map((tr) => rect(tr).h),
+      table: table ? rect(table) : null,
+    };
+  });
+}
+
+/**
+ * Asserts the shared height-neutral-overlay invariants on a 16-row sheet:
+ * every marker inside its own cell, no two marker rectangles intersecting
+ * anywhere on the page, every row matching its marker-free baseline within
+ * ±0.5 mm, and the table still inside the existing ~193 mm geometry.
+ * `baselineRowHeights` is the SAME 16-item snapshot printed with ZERO
+ * entries — the sheet's own intrinsic geometry (including its lighter
+ * unbordered last row) is the correct neutrality baseline, not a
+ * theoretical equal split. The loop-1 defect redistributed rows by up to
+ * 10.8 mm, which this baseline comparison catches.
+ */
+function assertOverlayGeometry(label, geometry, baselineRowHeights) {
+  const outside = geometry.markers.filter(
+    (entry) => !rectInside(entry.marker, entry.cellRect),
+  );
+  check(
+    `${label}: every marker lies inside its own item/hour cell`,
+    outside.length === 0,
+    JSON.stringify(outside.slice(0, 3).map((entry) => entry.cell)),
+  );
+  let intersections = 0;
+  const markers = geometry.markers;
+  for (let i = 0; i < markers.length; i += 1) {
+    for (let j = i + 1; j < markers.length; j += 1) {
+      if (rectsIntersect(markers[i].marker, markers[j].marker)) {
+        intersections += 1;
+      }
+    }
+  }
+  check(
+    `${label}: no two marker rectangles intersect (${markers.length} markers)`,
+    intersections === 0,
+    `${intersections} intersecting pairs`,
+  );
+  const rowsMm = geometry.rowHeights.map((height) => height / PX_PER_MM);
+  const baselineMm = (baselineRowHeights ?? []).map(
+    (height) => height / PX_PER_MM,
+  );
+  const rowDrift = rowsMm
+    .map((mm, index) => ({
+      index,
+      mm,
+      delta: Math.abs(mm - baselineMm[index]),
+    }))
+    .filter((row) => !Number.isFinite(row.delta) || row.delta > ROW_TOLERANCE_MM);
+  check(
+    `${label}: every row matches its marker-free baseline within ±${ROW_TOLERANCE_MM} mm (${geometry.rowHeights.length} rows; height-neutral overlay)`,
+    geometry.rowHeights.length === 16 &&
+      baselineMm.length === 16 &&
+      rowDrift.length === 0,
+    JSON.stringify(rowDrift.slice(0, 4)),
+  );
+  const tableMm = geometry.table
+    ? { w: geometry.table.w / PX_PER_MM, h: geometry.table.h / PX_PER_MM }
+    : null;
+  check(
+    `${label}: table stays inside the existing geometry (≤ ${EXPECTED_TABLE_HEIGHT_MM + 0.5} mm tall, ≤ 288 mm wide)`,
+    tableMm !== null &&
+      tableMm.h <= EXPECTED_TABLE_HEIGHT_MM + 0.5 &&
+      tableMm.h >= EXPECTED_TABLE_HEIGHT_MM - 0.5 &&
+      tableMm.w <= 288,
+    tableMm ? `${tableMm.w.toFixed(2)} x ${tableMm.h.toFixed(2)} mm` : "no table",
+  );
+}
+
 /**
  * Ground-truth no-clipping gate: extracts the generated PDF's text per page
  * (poppler `pdftotext`, an environment tool like Chrome itself — no project
@@ -271,6 +421,7 @@ function assertPdfRowIntegrity(pdfPath, summary, label) {
     fragments.length === 0,
     fragments.join(" | "),
   );
+  return pages;
 }
 
 async function main() {
@@ -651,6 +802,373 @@ async function main() {
     `listBottom ${bulkLayout.listBottom} vs pages ${bulkPdf.pageCount}`,
   );
   await page.emulateMedia({ media: null });
+  console.log(`  [pdf] ${bulkPdfPath}`);
+  console.log(`  [screenshot] ${bulkPng}`);
+
+  /* --- Review loop 1 rework: dense concentration + tier boundaries -------- */
+
+  section("Dense fixture: a 16-item snapshot template (daysPerPage 1)");
+  const denseDate = "2026-03-16";
+  const tierDate = "2026-03-17";
+  const dense16Config = {
+    version: 1,
+    mainLanguage: "English",
+    subLanguage: null,
+    daysPerPage: 1,
+    items: Array.from({ length: 16 }, (_, i) => ({
+      label: `Item${String(i + 1).padStart(2, "0")}`,
+      translation: null,
+      icon: "None",
+    })),
+  };
+  const denseTemplateId = (
+    await pool.query(
+      `INSERT INTO sheet_template (user_id, name, config) VALUES ($1, 'Dense 16 items', $2::jsonb) RETURNING id`,
+      [userId, JSON.stringify(dense16Config)],
+    )
+  ).rows[0].id;
+  check(
+    "16-item template stored (1–16 items at daysPerPage 1 — the FR-18/AC-07 worst case)",
+    Boolean(denseTemplateId),
+  );
+
+  section("Concentrated log: all 300 entries (FR-18 cap) in ONE item/hour cell");
+  await createLogViaUi(page, denseDate, childId, denseTemplateId);
+  const logDense = (
+    await pool.query(
+      "SELECT id FROM day_log WHERE user_id = $1 AND log_date = $2",
+      [userId, denseDate],
+    )
+  ).rows[0].id;
+  // All 300 in item 0, hour 08 (minutes cycle 00–59): the exact worst case
+  // the loop-1 finding clipped. Inserted at the DB like the bulk log.
+  const denseRows = Array.from({ length: 300 }, (_, i) => [
+    0,
+    "Item01",
+    `08:${String(i % 60).padStart(2, "0")}`,
+    `v${i}`,
+    i % 25 === 0 ? `n${i}` : null,
+  ]);
+  for (let offset = 0; offset < denseRows.length; offset += 100) {
+    const chunk = denseRows.slice(offset, offset + 100);
+    const params = [logDense];
+    const tuples = chunk.map((row, j) => {
+      const base = 2 + j * 5;
+      params.push(...row);
+      return `($1, $${base}::smallint, $${base + 1}, $${base + 2}::time, $${base + 3}, $${base + 4}, gen_random_uuid())`;
+    });
+    await pool.query(
+      `INSERT INTO care_entry (day_log_id, item_index, item_label, occurred_time, value, note, client_key)
+       VALUES ${tuples.join(", ")}`,
+      params,
+    );
+  }
+  const denseEntries = await dbEntries(pool, logDense);
+  check("concentrated log holds exactly 300 entries (the FR-18 cap)", denseEntries.length === 300);
+
+  // Marker-free geometry twin: the SAME 16-item snapshot with zero entries.
+  // Its print layout is the neutrality baseline the concentrated sheet is
+  // compared against, row by row.
+  const baselineDate = "2026-03-18";
+  await pool.query(
+    `INSERT INTO day_log (child_id, user_id, log_date, config_snapshot, template_id)
+     SELECT child_id, user_id, $2::date, config_snapshot, template_id
+     FROM day_log WHERE id = $1`,
+    [logDense, baselineDate],
+  );
+  await page.goto(
+    `${baseUrl}/app/logs/${baselineDate}/print?child=${childId}`,
+    { waitUntil: "load" },
+  );
+  await page.emulateMedia({ media: "print" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const baselineGeometry = await measureMarkerGeometry(page);
+  check(
+    "marker-free baseline: the same 16-item snapshot prints with no markers",
+    baselineGeometry.markers.length === 0 &&
+      baselineGeometry.rowHeights.length === 16,
+    `${baselineGeometry.markers.length} markers, ${baselineGeometry.rowHeights.length} rows`,
+  );
+  await page.emulateMedia({ media: null });
+
+  const denseNavStart = Date.now();
+  await page.goto(`${baseUrl}/app/logs/${denseDate}/print?child=${childId}`, {
+    waitUntil: "load",
+  });
+  const denseNav = await page.evaluate(() => {
+    const entry = performance.getEntriesByType("navigation")[0];
+    return {
+      responseMs: entry.responseEnd - entry.startTime,
+      loadMs: entry.loadEventEnd - entry.startTime,
+    };
+  });
+  check(
+    `TR-02: 300-entry concentrated SSR document response in ≤ ${RENDER_BUDGET_MS} ms`,
+    denseNav.responseMs <= RENDER_BUDGET_MS,
+    `response ${denseNav.responseMs.toFixed(0)} ms (wall ${Date.now() - denseNavStart} ms)`,
+  );
+  const densePrintT0 = Date.now();
+  await page.emulateMedia({ media: "print" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const densePrintLayoutMs = Date.now() - densePrintT0;
+  check(
+    `TR-02: 300-entry concentrated print-media layout in ≤ ${RENDER_BUDGET_MS} ms`,
+    densePrintLayoutMs <= RENDER_BUDGET_MS,
+    `${densePrintLayoutMs} ms`,
+  );
+
+  const denseGeometry = await measureMarkerGeometry(page);
+  check(
+    "concentrated cell renders exactly 300 markers",
+    denseGeometry.markers.length === 300,
+    `${denseGeometry.markers.length}`,
+  );
+  check(
+    "every concentrated marker sits in item 0, hour 8",
+    denseGeometry.markers.every((marker) => marker.cell === "0:8"),
+    denseGeometry.markers.filter((marker) => marker.cell !== "0:8").length +
+      " elsewhere",
+  );
+  check(
+    "the concentrated cell uses the dense SVG lattice overlay",
+    denseGeometry.markers.every((marker) =>
+      marker.overlay.includes("print-entry-overlay-dense"),
+    ),
+  );
+  const denseMarkerSizes = denseGeometry.markers.map(
+    (marker) => marker.marker.w / PX_PER_MM,
+  );
+  check(
+    "dense-tier markers are at the 0.36 mm floor (never smaller, no aggregation)",
+    denseMarkerSizes.every((mm) => mm >= 0.3 && mm <= 0.5),
+    `min ${Math.min(...denseMarkerSizes).toFixed(3)} max ${Math.max(...denseMarkerSizes).toFixed(3)} mm`,
+  );
+  assertOverlayGeometry(
+    "concentrated (300 in one cell)",
+    denseGeometry,
+    baselineGeometry.rowHeights,
+  );
+  const densePng = `${artifactDir}/print-dense.png`;
+  await page.screenshot({ path: densePng, fullPage: true });
+  const denseLayout = await measurePrintLayout(page);
+  check(
+    "concentrated: the sheet sits exactly on page 1 (top 0, bottom page height)",
+    Math.abs(denseLayout.sheetTop) < 1 &&
+      Math.abs(denseLayout.sheetBottom - PAGE_HEIGHT_PX) < 2,
+    `top ${denseLayout.sheetTop} bottom ${denseLayout.sheetBottom}`,
+  );
+  const denseList = await page.$$eval(
+    '[role="table"].print-log-table .print-log-row',
+    (rows) => rows.map((row) => ({ id: row.dataset.entryId, text: row.textContent ?? "" })),
+  );
+  check(
+    "concentrated list equals the server order exactly, every entry exactly once",
+    JSON.stringify(denseList.map((row) => row.id)) ===
+      JSON.stringify(denseEntries.map((entry) => entry.id)) &&
+      new Set(denseList.map((row) => row.id)).size === 300,
+  );
+  const densePdfPath = `${artifactDir}/print-dense.pdf`;
+  await page.pdf({ path: densePdfPath, preferCSSPageSize: true });
+  const densePdf = parsePdfSummary(readFileSync(densePdfPath));
+  assertMediaBoxes(`concentrated PDF (300 in one cell)`, densePdf, denseLayout.expectedPages);
+  const densePages = assertPdfRowIntegrity(
+    densePdfPath,
+    densePdf,
+    `concentrated PDF (300 in one cell)`,
+  );
+  check(
+    "concentrated: the list starts on the continuation page (page 2 carries the record, page 1 the sheet)",
+    Boolean(densePages) &&
+      densePages[0] !== undefined &&
+      !densePages[0].includes("Chronological record") &&
+      (densePages[1] ?? "").includes("Chronological record"),
+  );
+  check(
+    "concentrated: no trailing blank page (the last page holds list content)",
+    denseLayout.listBottom > (densePdf.pageCount - 1) * PAGE_HEIGHT_PX - 1,
+    `listBottom ${denseLayout.listBottom} vs pages ${densePdf.pageCount}`,
+  );
+
+  // The strategist's condition (7246160377): proof on the ACTUAL generated
+  // PDF — rasterize page 1 at 300 dpi and count the separated marks inside
+  // the concentrated cell. DOM rectangles alone are not print evidence.
+  const denseCellRect = denseGeometry.markers[0].cellRect;
+  const denseRaster = rasterizePdfPage(
+    densePdfPath,
+    1,
+    RASTER_DPI,
+    `${artifactDir}/dense-page1-${RASTER_DPI}dpi`,
+  );
+  // Crop inside the cell's 0.25 mm borders (≈3 px at 300 dpi) but outside
+  // nothing else: markers start ≥0.55 mm (≈6.5 px) from the cell rect edge.
+  const cropInsetPx = 4;
+  const denseCropRect = {
+    x: denseCellRect.x * RASTER_PER_CSS_PX + cropInsetPx,
+    y: denseCellRect.y * RASTER_PER_CSS_PX + cropInsetPx,
+    w: denseCellRect.w * RASTER_PER_CSS_PX - 2 * cropInsetPx,
+    h: denseCellRect.h * RASTER_PER_CSS_PX - 2 * cropInsetPx,
+  };
+  const denseCrop = cropImage(denseRaster, denseCropRect);
+  const denseCounts = countDarkComponents(denseCrop);
+  writePng(`${artifactDir}/dense-cell-300dpi.png`, denseCrop);
+  writePng(
+    `${artifactDir}/dense-cell-300dpi-zoom4.png`,
+    cropImage(denseRaster, denseCropRect, 4),
+  );
+  writeFileSync(
+    `${artifactDir}/dense-raster.json`,
+    JSON.stringify(
+      {
+        dpi: RASTER_DPI,
+        method:
+          "poppler pdftoppm 300 dpi of the generated print PDF page 1; the concentrated cell crop is binarized and its 8-connected dark components counted (scripts/e2e/pdf-raster.mjs, node-core only)",
+        cropRect: denseCropRect,
+        rasterSize: { w: denseRaster.width, h: denseRaster.height },
+        cropSize: { w: denseCrop.width, h: denseCrop.height },
+        components: denseCounts.components,
+        marks: denseCounts.marks,
+        markAreaMin: denseCounts.markAreaMin,
+        markAreaMedian: denseCounts.markAreaMedian,
+        markAreaMax: denseCounts.markAreaMax,
+        expected: 300,
+      },
+      null,
+      2,
+    ),
+  );
+  check(
+    `300 dpi raster of the generated PDF: the concentrated cell holds exactly 300 individually separated marks`,
+    denseCounts.marks === 300,
+    `components ${denseCounts.components}, counted marks ${denseCounts.marks} (area ≥ ${denseCounts.minAreaPx} px), area min/median/max ${denseCounts.markAreaMin}/${denseCounts.markAreaMedian}/${denseCounts.markAreaMax}`,
+  );
+  check(
+    "300 dpi raster: marks are uniform dots (area spread stays near the ~14 px of a 0.36 mm dot), not one merged blob",
+    denseCounts.markAreaMax <= 60 &&
+      denseCounts.markAreaMin >= 6 &&
+      denseCounts.marks === 300,
+    `area min/max ${denseCounts.markAreaMin}/${denseCounts.markAreaMax}`,
+  );
+  console.log(`  [raster] ${artifactDir}/dense-cell-300dpi.png (+ zoom4, dense-raster.json)`);
+  console.log(`  [pdf] ${densePdfPath}`);
+  console.log(`  [screenshot] ${densePng}`);
+  await page.emulateMedia({ media: null });
+
+  section("Tier log: 1 / 2 / 3 / 8-entry cells exercise every overlay tier");
+  await createLogViaUi(page, tierDate, childId, denseTemplateId);
+  const logTier = (
+    await pool.query(
+      "SELECT id FROM day_log WHERE user_id = $1 AND log_date = $2",
+      [userId, tierDate],
+    )
+  ).rows[0].id;
+  // One cell per count: (1,09)×1, (2,10)×2, (3,11)×3 stay sparse; (4,12)×8
+  // is the medium boundary (the 4th 2.8 mm mark cannot fit a cell).
+  const tierCells = [
+    { item: 1, hour: 9, count: 1 },
+    { item: 2, hour: 10, count: 2 },
+    { item: 3, hour: 11, count: 3 },
+    { item: 4, hour: 12, count: 8 },
+  ];
+  const tierRows = [];
+  for (const cell of tierCells) {
+    for (let i = 0; i < cell.count; i += 1) {
+      tierRows.push([
+        cell.item,
+        `Item${String(cell.item + 1).padStart(2, "0")}`,
+        `${String(cell.hour).padStart(2, "0")}:${String(i).padStart(2, "0")}`,
+        `v${cell.item}-${i}`,
+        null,
+      ]);
+    }
+  }
+  {
+    const params = [logTier];
+    const tuples = tierRows.map((row, j) => {
+      const base = 2 + j * 5;
+      params.push(...row);
+      return `($1, $${base}::smallint, $${base + 1}, $${base + 2}::time, $${base + 3}, $${base + 4}, gen_random_uuid())`;
+    });
+    await pool.query(
+      `INSERT INTO care_entry (day_log_id, item_index, item_label, occurred_time, value, note, client_key)
+       VALUES ${tuples.join(", ")}`,
+      params,
+    );
+  }
+  const tierEntries = await dbEntries(pool, logTier);
+  check("tier log holds exactly 14 entries (1+2+3+8)", tierEntries.length === 14);
+
+  await page.goto(`${baseUrl}/app/logs/${tierDate}/print?child=${childId}`, {
+    waitUntil: "load",
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const tierGeometry = await measureMarkerGeometry(page);
+  check("tier log renders exactly 14 markers", tierGeometry.markers.length === 14);
+  for (const cell of tierCells) {
+    const cellKey = `${cell.item}:${cell.hour}`;
+    const cellMarkers = tierGeometry.markers.filter(
+      (marker) => marker.cell === cellKey,
+    );
+    const tier = cell.count <= 3 ? "sparse" : "medium";
+    check(
+      `cell ${cellKey} (${cell.count} entries) uses the ${tier} overlay tier`,
+      cellMarkers.length === cell.count &&
+        cellMarkers.every((marker) =>
+          marker.overlay.includes(`print-entry-overlay-${tier}`),
+        ),
+      cellMarkers.map((marker) => marker.overlay).join(" | "),
+    );
+    const sizes = cellMarkers.map((marker) => marker.marker.w / PX_PER_MM);
+    const [minMm, maxMm] = tier === "sparse" ? [2.6, 3.0] : [0.8, 1.3];
+    check(
+      `cell ${cellKey} (${cell.count} entries) markers keep the ${tier} size (${minMm}–${maxMm} mm)`,
+      sizes.every((mm) => mm >= minMm && mm <= maxMm),
+      sizes.map((mm) => mm.toFixed(2)).join(","),
+    );
+  }
+  assertOverlayGeometry(
+    "tier log (1/2/3/8-entry cells)",
+    tierGeometry,
+    baselineGeometry.rowHeights,
+  );
+  const tierList = await page.$$eval(
+    '[role="table"].print-log-table .print-log-row',
+    (rows) => rows.map((row) => ({ id: row.dataset.entryId, text: row.textContent ?? "" })),
+  );
+  check(
+    "tier list equals the server order exactly, every entry exactly once",
+    JSON.stringify(tierList.map((row) => row.id)) ===
+      JSON.stringify(tierEntries.map((entry) => entry.id)),
+  );
+  const tierPng = `${artifactDir}/print-tier.png`;
+  await page.screenshot({ path: tierPng, fullPage: true });
+  const tierLayout = await measurePrintLayout(page);
+  check(
+    "tier: the sheet sits exactly on page 1",
+    Math.abs(tierLayout.sheetTop) < 1 &&
+      Math.abs(tierLayout.sheetBottom - PAGE_HEIGHT_PX) < 2,
+    `top ${tierLayout.sheetTop} bottom ${tierLayout.sheetBottom}`,
+  );
+  const tierPdfPath = `${artifactDir}/print-tier.pdf`;
+  await page.pdf({ path: tierPdfPath, preferCSSPageSize: true });
+  const tierPdf = parsePdfSummary(readFileSync(tierPdfPath));
+  assertMediaBoxes("tier PDF", tierPdf, tierLayout.expectedPages);
+  assertPdfRowIntegrity(tierPdfPath, tierPdf, "tier PDF");
+  check(
+    "tier: no trailing blank page (the last page holds list content)",
+    tierLayout.listBottom > (tierPdf.pageCount - 1) * PAGE_HEIGHT_PX - 1,
+    `listBottom ${tierLayout.listBottom} vs pages ${tierPdf.pageCount}`,
+  );
+  await page.emulateMedia({ media: null });
+  console.log(`  [pdf] ${tierPdfPath}`);
+  console.log(`  [screenshot] ${tierPng}`);
+
   writeFileSync(
     `${artifactDir}/print-layout.json`,
     JSON.stringify(
@@ -664,13 +1182,25 @@ async function main() {
           loadMs: Number(nav.loadMs.toFixed(1)),
           printLayoutMs,
         },
+        dense: {
+          entries: 300,
+          pages: denseLayout.expectedPages,
+          pdfPages: densePdf.pageCount,
+          responseMs: Number(denseNav.responseMs.toFixed(1)),
+          printLayoutMs: densePrintLayoutMs,
+          rasterDpi: RASTER_DPI,
+          rasterMarks: denseCounts.marks,
+        },
+        tier: {
+          entries: 14,
+          pages: tierLayout.expectedPages,
+          pdfPages: tierPdf.pageCount,
+        },
       },
       null,
       2,
     ),
   );
-  console.log(`  [pdf] ${bulkPdfPath}`);
-  console.log(`  [screenshot] ${bulkPng}`);
 
   await browser.close();
   await pool.end();

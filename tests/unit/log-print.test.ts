@@ -4,7 +4,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DENSE_LATTICE_COLUMNS,
+  DENSE_LATTICE_ROWS,
+  DENSE_LATTICE_VIEWBOX_MM,
+  DENSE_MARKER_DIAMETER_MM,
+  denseLatticePosition,
   hourColumnOf,
+  markerTier,
   placeEntriesForPrint,
   PRINT_HOURS,
   type LogPrintEntry,
@@ -192,5 +198,70 @@ describe("placeEntriesForPrint — no dropped entries", () => {
     const snapshot = [...entries];
     placeEntriesForPrint(2, entries);
     expect(entries).toEqual(snapshot);
+  });
+});
+
+describe("markerTier — per-cell layout tier for the height-neutral overlay", () => {
+  it("keeps today's 2.8 mm marks for 1–3 entries in a cell", () => {
+    expect(markerTier(1)).toBe("sparse");
+    expect(markerTier(2)).toBe("sparse");
+    expect(markerTier(3)).toBe("sparse");
+  });
+
+  it("switches to the medium column from 4 entries (the 4th 2.8 mm mark cannot fit)", () => {
+    expect(markerTier(4)).toBe("medium");
+  });
+
+  it("keeps medium marks up to 8 entries", () => {
+    for (let count = 4; count <= 8; count += 1) {
+      expect(markerTier(count)).toBe("medium");
+    }
+  });
+
+  it("switches to the dense lattice from 9 entries", () => {
+    expect(markerTier(9)).toBe("dense");
+    expect(markerTier(10)).toBe("dense");
+  });
+
+  it("covers the FR-18 cap: the lattice has room for all 300 entries of one cell", () => {
+    expect(markerTier(300)).toBe("dense");
+    expect(DENSE_LATTICE_COLUMNS * DENSE_LATTICE_ROWS).toBeGreaterThanOrEqual(
+      300,
+    );
+  });
+
+  it("lays dense-lattice marks on the exact pitch with ≥0.15 mm gaps and the 0.36 mm floor", () => {
+    const { width, height } = DENSE_LATTICE_VIEWBOX_MM;
+    const positions = Array.from({ length: 300 }, (_, index) =>
+      denseLatticePosition(index),
+    );
+    // Every mark stays inside the viewBox (within float tolerance).
+    for (const { cx, cy } of positions) {
+      expect(cx).toBeGreaterThanOrEqual(0.18 - 1e-9);
+      expect(cy).toBeGreaterThanOrEqual(0.18 - 1e-9);
+      expect(cx).toBeLessThanOrEqual(width - 0.18 + 1e-9);
+      expect(cy).toBeLessThanOrEqual(height - 0.18 + 1e-9);
+    }
+    // Adjacent marks in a row/column keep the ≥0.15 mm gap at the 0.36 mm
+    // floor (the measured 300 dpi separation margin).
+    const pitchX =
+      (width - DENSE_MARKER_DIAMETER_MM) / (DENSE_LATTICE_COLUMNS - 1);
+    const pitchY =
+      (height - DENSE_MARKER_DIAMETER_MM) / (DENSE_LATTICE_ROWS - 1);
+    expect(pitchX - DENSE_MARKER_DIAMETER_MM).toBeGreaterThanOrEqual(0.15);
+    expect(pitchY - DENSE_MARKER_DIAMETER_MM).toBeGreaterThanOrEqual(0.15);
+    // Row-major placement: first mark top-left, second one pitch to the right.
+    expect(positions[0].cx).toBeCloseTo(DENSE_MARKER_DIAMETER_MM / 2, 10);
+    expect(positions[1].cx).toBeCloseTo(
+      DENSE_MARKER_DIAMETER_MM / 2 + pitchX,
+      10,
+    );
+    expect(positions[0].cy).toBe(positions[1].cy);
+  });
+
+  it("every valid count maps to exactly one tier", () => {
+    for (let count = 1; count <= 300; count += 1) {
+      expect(["sparse", "medium", "dense"]).toContain(markerTier(count));
+    }
   });
 });

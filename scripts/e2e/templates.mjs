@@ -154,6 +154,31 @@ async function main() {
   await signUpViaUi(page, email, password);
   await signInViaUi(page, email, password);
 
+  section("Malformed template ids read as NOT_FOUND (PR #48 regression)");
+  // 36 hex characters WITHOUT separators pass a length/charset check but are
+  // not a PostgreSQL uuid; the DTO guard must reject them so the loader gets
+  // the NOT_FOUND envelope instead of a thrown uuid-cast error.
+  const malformedId = "a".repeat(36);
+  await page.goto(`${baseUrl}/app/templates/${malformedId}`, {
+    waitUntil: "load",
+  });
+  const malformedText = (await page.textContent("body")) ?? "";
+  check(
+    "36-hex-char id without hyphens → NOT_FOUND page (never a server error)",
+    malformedText.includes("Template not found."),
+    malformedText.slice(0, 160),
+  );
+  // The same NOT_FOUND for a well-formed but absent id — indistinguishable.
+  await page.goto(`${baseUrl}/app/templates/${crypto.randomUUID()}`, {
+    waitUntil: "load",
+  });
+  const absentText = (await page.textContent("body")) ?? "";
+  check(
+    "well-formed unknown uuid → the same NOT_FOUND message",
+    absentText.includes("Template not found."),
+    absentText.slice(0, 160),
+  );
+
   section("Empty list + shell navigation (D9)");
   await page.goto(`${baseUrl}/app/templates`, { waitUntil: "load" });
   check(

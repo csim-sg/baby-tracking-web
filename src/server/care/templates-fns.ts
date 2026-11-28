@@ -40,9 +40,18 @@ async function currentUserId(): Promise<string | null> {
   }
 }
 
-/** A well-formed template id (uuid); anything else reads as missing. */
-function isTemplateId(raw: unknown): raw is string {
-  return typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
+/**
+ * A well-formed template id: the canonical 8-4-4-4-12 hex UUID shape that
+ * PostgreSQL's `uuid` type accepts. Anything else — including a 36-character
+ * hex string without separators, which the previous length/charset check
+ * admitted — reads as missing (NOT_FOUND) instead of reaching the uuid
+ * column comparison, where PostgreSQL would throw.
+ */
+export function isTemplateId(raw: unknown): raw is string {
+  return (
+    typeof raw === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)
+  );
 }
 
 /** `templates.list` (read): the owner's templates, newest edit first. */

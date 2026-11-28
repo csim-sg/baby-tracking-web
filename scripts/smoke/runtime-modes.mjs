@@ -378,6 +378,23 @@ async function runRouteChecks() {
         `location ${ctx.response.headers.get("location")}`,
       );
     });
+    // #27: the filled-print route is admitted when ready; an unauthenticated
+    // request must 302 to /sign-in like the other /app routes (never 404).
+    const printRedirect = await checkRoute(
+      "GET /app/logs/<date>/print unauthenticated",
+      "/app/logs/2026-01-31/print",
+      null,
+      (ctx, assert) => {
+        assert(
+          [302, 303, 307, 308].includes(ctx.response.status),
+          `status ${ctx.response.status} — the print route must redirect to /sign-in when unauthenticated`,
+        );
+        assert(
+          (ctx.response.headers.get("location") ?? "").includes("/sign-in"),
+          `location ${ctx.response.headers.get("location")}`,
+        );
+      },
+    );
     // Unknown app subpath: the gate answers 404 JSON even when ready —
     // never the renderer's catch-all.
     const appSplat = await checkRoute("GET /app/unknown-subpage", "/app/unknown-subpage", null, (ctx, assert) => {
@@ -398,16 +415,16 @@ async function runRouteChecks() {
       const parsed = expectJsonWithStatus(503)(ctx, assert);
       if (parsed) assert(parsed.error === "digital_unavailable", `error ${parsed.error}`);
     });
-    void [authPage, appRedirect, appSplat, webhookGate, apiAuthGate];
+    void [authPage, appRedirect, printRedirect, appSplat, webhookGate, apiAuthGate];
   } else {
     const expectDigital = expectJsonWithStatus(expected.digital);
     const digitalPaths = [
       "/app",
       "/app/settings",
       "/app/unknown-subpage",
-      // #26 log routes: admitted when ready, but every digital path fails
-      // closed here — including /app/logs/<date>/print, which stays
-      // unadmitted for #27 (404 JSON when ready, gate JSON when not).
+      // #26/#27 log routes: admitted when ready + authenticated, but every
+      // digital path (including /app/logs/<date>/print) still fails closed
+      // here when the surface is not ready.
       "/app/logs",
       "/app/logs/2026-01-31",
       "/app/logs/2026-01-31/print",

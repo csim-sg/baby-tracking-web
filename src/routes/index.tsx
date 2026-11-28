@@ -25,17 +25,15 @@ import {
   Clock3,
   LucideIcon,
 } from "lucide-react";
+// Non-class sheet constants live in the shared domain module (FR-04; issue
+// #25). The Lucide component map, the zh label translations and all sheet
+// JSX/classes stay in this file (parity-guarded, ADR-001).
+import {
+  DEFAULT_ITEM_ICONS as defaultItemIcons,
+  NO_ICON,
+  SHEET_LANGUAGES as langs,
+} from "../domain/sheet-config";
 export const Route = createFileRoute("/")({ component: Home });
-const langs = [
-  "English",
-  "中文",
-  "Bahasa Melayu",
-  "தமிழ்",
-  "日本語",
-  "한국어",
-  "Español",
-  "Français",
-];
 const zh: Record<string, string> = {
   Diaper: "换尿布",
   Formula: "喂奶粉",
@@ -63,18 +61,6 @@ const customIconOptions: Record<string, LucideIcon> = {
   BookOpen,
   Bed,
   Clock3,
-};
-const NO_ICON = "None";
-const defaultItemIcons: Record<string, string> = {
-  diaper: "Baby",
-  pee: "Droplets",
-  formula: "Package",
-  breastfeeding: "Milk",
-  poop: "Toilet",
-  temperature: "Thermometer",
-  medicine: "Syringe",
-  food: "Soup",
-  sleep: "Moon",
 };
 /* T3 chrome conversion: static Tailwind class maps. State markers
  * (choice/active, item-chip/selected, picker-menu "active") stay semantic so

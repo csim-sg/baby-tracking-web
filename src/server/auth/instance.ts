@@ -98,6 +98,13 @@ export function buildRuntimeAuthOptions(): BetterAuthOptions {
       autoSignIn: !verificationRequired,
       // FR-07: single-use reset token, 60 minutes.
       resetPasswordTokenExpiresIn: RESET_TOKEN_EXPIRES_IN_SECONDS,
+      // FR-07: reset success must revoke every session of the user. With
+      // this flag the library deletes all database sessions INSIDE its own
+      // transaction, together with consuming the token and writing the
+      // password — a failure anywhere rolls all three back (a credential
+      // change can never commit while old sessions stay valid). Runtime
+      // behavior only; the migration runner's base config stays schema-only.
+      revokeSessionsOnPasswordReset: true,
       // Reset mail rewrites the library URL (which points at the gated,
       // never-mounted /api/auth/reset-password/<token> path) into the app's
       // own /reset-password page; the token is delivered as a query value.

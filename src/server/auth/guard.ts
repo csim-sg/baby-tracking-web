@@ -212,22 +212,6 @@ export function emailVerificationCurrentlyRequired(): boolean {
 }
 
 /**
- * Deletes every session row for a user (FR-07/FR-08; SPEC §Data Model,
- * auth-owned tables: "Session rows must be revocable by user ID"). The
- * library's `revokeSessions` covers session-authenticated paths (password
- * change pairing, F5); reset success has no session in context, so the
- * SPEC-sanctioned user-ID-keyed revocation is done here. Returns the number
- * of rows removed.
- */
-export async function revokeAllSessionsForUser(userId: string): Promise<number> {
-  const pool = getDatabasePool();
-  const result = await pool.query('DELETE FROM "session" WHERE "userId" = $1', [
-    userId,
-  ]);
-  return result.rowCount ?? 0;
-}
-
-/**
  * Applies Better Auth's Set-Cookie values (from `returnHeaders: true`
  * responses) to the live SSR/RPC response. Spike-proven propagation path
  * (F1/C11/C16).

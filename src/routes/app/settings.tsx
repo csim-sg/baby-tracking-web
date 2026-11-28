@@ -1,7 +1,7 @@
 /**
  * /app settings (issue #24): the account-settings entry point — account
- * email display, password change (with the explicit F5 session-revocation
- * pairing), sign-out and sign-out-all (FR-08/FR-11). Export and account
+ * email display, password change (atomic credential write + full session
+ * revocation), sign-out and sign-out-all (FR-08/FR-11). Export and account
  * deletion are later slices and are deliberately absent.
  */
 import { createFileRoute } from "@tanstack/react-router";
@@ -48,8 +48,9 @@ function SettingsPage() {
         data: { currentPassword, newPassword },
       });
       if (result.ok) {
-        // Every session was revoked (F5 pairing): the current cookie is dead,
-        // so the user must sign in again. Full-document navigation (FR-03).
+        // Every session was revoked in the same transaction as the password
+        // change: the current cookie is dead, so the user must sign in
+        // again. Full-document navigation (FR-03).
         window.location.assign("/sign-in?return=%2Fapp");
         return;
       }

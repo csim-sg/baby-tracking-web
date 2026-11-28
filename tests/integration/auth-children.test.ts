@@ -4,10 +4,14 @@
 // with the migrated schema; the builder evidence runs them against the real
 // database (Better Auth instance + services + direct SQL — two accounts).
 //
-// The F5/F6 compliant pairings are exercised at the library level here
-// (changePassword + explicit revokeSessions; reset + user-ID revocation);
-// the HTTP/browser-level flows — including SMTP delivery over Mailpit — are
-// covered by scripts/e2e/auth-lifecycle.mjs against the built server.
+// The FR-07/FR-08 revocation guarantees are exercised through the
+// PRODUCTION paths: the exported `changePasswordAndRevokeAll` pairing
+// (fns.ts) for password change and the runtime instance's
+// `revokeSessionsOnPasswordReset` transaction for reset — including the
+// review loop 1 P1 proofs (a revocation failure must roll the credential
+// write back, never commit a password change with old sessions intact).
+// The HTTP/browser-level flows — including SMTP delivery over Mailpit —
+// are covered by scripts/e2e/auth-lifecycle.mjs against the built server.
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -31,6 +35,61 @@ const PASSWORD_A = "correct-horse-battery-1";
 const PASSWORD_B = "staple-harmonic-glass-2";
 
 let pool: Pool;
+
+/** Cookie headers built from a `returnHeaders: true` response. */
+function cookieHeadersFrom(headers: Headers): Headers {
+  return new Headers({
+    cookie: headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0] ?? "")
+      .join("; "),
+  });
+}
+
+/** Live session rows for the account with this email. */
+async function sessionCount(email: string): Promise<number> {
+  const result = await pool.query(
+    'SELECT count(*)::int AS n FROM "session" WHERE "userId" = (SELECT id FROM "user" WHERE email = $1)',
+    [email],
+  );
+  return result.rows[0].n as number;
+}
+
+/** The stored scrypt credential hash for the account with this email. */
+async function passwordHashOf(email: string): Promise<string> {
+  const result = await pool.query(
+    `SELECT a."password" FROM "account" a JOIN "user" u ON u.id = a."userId"
+     WHERE u.email = $1 AND a."providerId" = 'credential' LIMIT 1`,
+    [email],
+  );
+  return result.rows[0].password as string;
+}
+
+/**
+ * Injects a `BEFORE DELETE ON "session"` failure scoped to ONE user's rows
+ * (the WHEN clause keeps concurrent suites' deletes unaffected). Returns a
+ * drop function for the caller's `finally`.
+ */
+async function injectSessionDeleteFailure(
+  userId: string,
+): Promise<{ drop: () => Promise<void> }> {
+  if (!/^[A-Za-z0-9_-]+$/.test(userId)) {
+    throw new Error("unsafe test user id");
+  }
+  const name = `tests_block_del_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  await pool.query(
+    `CREATE OR REPLACE FUNCTION ${name}_raise() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'injected BEFORE DELETE failure (test)'; END; $fn$;`,
+  );
+  await pool.query(
+    `CREATE TRIGGER ${name} BEFORE DELETE ON "session" FOR EACH ROW WHEN (OLD."userId" = '${userId}') EXECUTE FUNCTION ${name}_raise();`,
+  );
+  return {
+    drop: async () => {
+      await pool.query(`DROP TRIGGER IF EXISTS ${name} ON "session"`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${name}_raise()`);
+    },
+  };
+}
 
 describeDb("auth lifecycle + child profiles (#24)", () => {
   beforeAll(async () => {
@@ -140,9 +199,12 @@ describeDb("auth lifecycle + child profiles (#24)", () => {
     );
   });
 
-  it("F5 pairing: changePassword (revokeOtherSessions unreliable) + explicit revokeSessions leaves ZERO session rows", async () => {
+  it("password change (production helper) commits credential + revocation in ONE transaction: zero sessions, both cookies dead, clearing cookies only after commit", async () => {
     const { getAuthInstance } = await import(
       "../../src/server/auth/instance"
+    );
+    const { changePasswordAndRevokeAll } = await import(
+      "../../src/server/auth/password-change"
     );
     const auth = getAuthInstance();
     const email = `change-${randomUUID()}@test.example`;
@@ -150,69 +212,117 @@ describeDb("auth lifecycle + child profiles (#24)", () => {
       body: { email, password: PASSWORD_A, name: "" },
       returnHeaders: true,
     });
-    const cookieHeaders = new Headers({
-      cookie: signUp.headers
-        .getSetCookie()
-        .map((cookie) => cookie.split(";")[0] ?? "")
-        .join("; "),
-    });
-    // A SECOND session for the same account (another device).
+    const cookieA = cookieHeadersFrom(signUp.headers);
     const second = await auth.api.signInEmail({
       body: { email, password: PASSWORD_A },
       returnHeaders: true,
     });
-    expect(second.headers.getSetCookie().length).toBeGreaterThan(0);
+    const cookieB = cookieHeadersFrom(second.headers);
+    expect(await sessionCount(email)).toBe(2);
 
-    const withSecond = new Headers({
-      cookie: second.headers
-        .getSetCookie()
-        .map((cookie) => cookie.split(";")[0] ?? "")
-        .join("; "),
-    });
-
-    // The app's own changePassword flow: the flag alone is not trusted
-    // (F5/C23: revokeOtherSessions does not reliably revoke other sessions
-    // in 1.7.28) — the compliant pairing is changePassword followed by an
-    // EXPLICIT revokeSessions (ADR-002 §1 control 3), which signs the caller
-    // out everywhere.
-    await auth.api.changePassword({
-      body: {
-        currentPassword: PASSWORD_A,
-        newPassword: PASSWORD_B,
-        revokeOtherSessions: false,
-      },
-      headers: cookieHeaders,
-    });
-    const afterChange = await pool.query(
-      "SELECT count(*)::int AS n FROM \"session\" WHERE \"userId\" = (SELECT id FROM \"user\" WHERE email = $1)",
-      [email],
+    // The exact production pairing — no test-local copy of it.
+    const { clearingSetCookies } = await changePasswordAndRevokeAll(
+      PASSWORD_A,
+      PASSWORD_B,
+      cookieA,
     );
-    // Without the explicit pairing, sessions still exist — which is exactly
-    // why FR-08 requires the pairing.
-    expect(afterChange.rows[0].n).toBeGreaterThan(0);
-
-    await auth.api.revokeSessions({ headers: withSecond });
-    const afterRevoke = await pool.query(
-      "SELECT count(*)::int AS n FROM \"session\" WHERE \"userId\" = (SELECT id FROM \"user\" WHERE email = $1)",
-      [email],
-    );
-    expect(afterRevoke.rows[0].n).toBe(0);
-    // Old password no longer works; new password does.
+    // Revocation committed with the credential write: ZERO rows.
+    expect(await sessionCount(email)).toBe(0);
+    // Both pre-change cookies are invalid.
+    expect(await auth.api.getSession({ headers: cookieA })).toBeNull();
+    expect(await auth.api.getSession({ headers: cookieB })).toBeNull();
+    // The clearing Set-Cookie values were captured inside the transaction
+    // for the caller to apply AFTER commit (Max-Age=0 on the session cookies).
+    const joined = clearingSetCookies.join("\n");
+    expect(joined).toContain("session_token");
+    expect(joined.toLowerCase()).toContain("max-age=0");
+    // Old password rejected; new accepted.
     await expect(
       auth.api.signInEmail({ body: { email, password: PASSWORD_A } }),
     ).rejects.toMatchObject({ status: "UNAUTHORIZED" });
-    const reSignIn = await auth.api.signInEmail({
-      body: { email, password: PASSWORD_B },
-    });
-    expect(reSignIn.user.email).toBe(email);
+    await auth.api.signInEmail({ body: { email, password: PASSWORD_B } });
   });
 
-  it("F6 pairing: reset + SPEC-sanctioned user-ID revocation kills every session and the token is single-use", async () => {
+  it("password change: injected revocation failure ROLLS BACK the credential write (hash unchanged, both sessions still valid, no clearing cookies)", async () => {
     const { getAuthInstance } = await import(
       "../../src/server/auth/instance"
     );
-    const { revokeAllSessionsForUser } = await import(
-      "../../src/server/auth/guard"
+    const { changePasswordAndRevokeAll } = await import(
+      "../../src/server/auth/password-change"
+    );
+    const auth = getAuthInstance();
+    const email = `chgfail-${randomUUID()}@test.example`;
+    const signUp = await auth.api.signUpEmail({
+      body: { email, password: PASSWORD_A, name: "" },
+      returnHeaders: true,
+    });
+    const cookieA = cookieHeadersFrom(signUp.headers);
+    const second = await auth.api.signInEmail({
+      body: { email, password: PASSWORD_A },
+      returnHeaders: true,
+    });
+    const cookieB = cookieHeadersFrom(second.headers);
+    const userId = (
+      await pool.query('SELECT id FROM "user" WHERE email = $1', [email])
+    ).rows[0].id as string;
+    const hashBefore = await passwordHashOf(email);
+
+    const trigger = await injectSessionDeleteFailure(userId);
+    try {
+      // Revocation fails → the WHOLE transaction rolls back → the helper
+      // throws, no success envelope, no clearing cookies.
+      await expect(
+        changePasswordAndRevokeAll(PASSWORD_A, PASSWORD_B, cookieA),
+      ).rejects.toBeTruthy();
+      // Hash byte-identical: no credential write survived.
+      expect(await passwordHashOf(email)).toBe(hashBefore);
+      // Both sessions intact and still valid.
+      expect(await sessionCount(email)).toBe(2);
+      expect(await auth.api.getSession({ headers: cookieA })).not.toBeNull();
+      expect(await auth.api.getSession({ headers: cookieB })).not.toBeNull();
+      // The old password still authenticates.
+      await auth.api.signInEmail({ body: { email, password: PASSWORD_A } });
+    } finally {
+      await trigger.drop();
+    }
+  });
+
+  it("wrong current password aborts before revocation: sessions unchanged (no over-revocation)", async () => {
+    const { getAuthInstance } = await import(
+      "../../src/server/auth/instance"
+    );
+    const { changePasswordAndRevokeAll } = await import(
+      "../../src/server/auth/password-change"
+    );
+    const auth = getAuthInstance();
+    const email = `chgwrong-${randomUUID()}@test.example`;
+    const signUp = await auth.api.signUpEmail({
+      body: { email, password: PASSWORD_A, name: "" },
+      returnHeaders: true,
+    });
+    const cookieA = cookieHeadersFrom(signUp.headers);
+    await auth.api.signInEmail({ body: { email, password: PASSWORD_A } });
+    const error: unknown = await changePasswordAndRevokeAll(
+      "definitely-not-the-password",
+      PASSWORD_B,
+      cookieA,
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeTruthy();
+    const shaped = error as { code?: string; body?: { code?: string } };
+    const errorCode = shaped.code ?? shaped.body?.code ?? "";
+    expect(errorCode).toContain("INVALID_PASSWORD");
+    // Sessions untouched — a wrong current password must not sign other
+    // devices out.
+    expect(await sessionCount(email)).toBe(2);
+    expect(await auth.api.getSession({ headers: cookieA })).not.toBeNull();
+  });
+
+  it("password reset (revokeSessionsOnPasswordReset) commits token + password + revocation in the library's ONE transaction: zero sessions, both cookies dead, old password rejected", async () => {
+    const { getAuthInstance } = await import(
+      "../../src/server/auth/instance"
     );
     const auth = getAuthInstance();
     const email = `reset-${randomUUID()}@test.example`;
@@ -220,17 +330,16 @@ describeDb("auth lifecycle + child profiles (#24)", () => {
       body: { email, password: PASSWORD_A, name: "" },
       returnHeaders: true,
     });
-    const headers = new Headers({
-      cookie: signUp.headers
-        .getSetCookie()
-        .map((cookie) => cookie.split(";")[0] ?? "")
-        .join("; "),
+    const cookieA = cookieHeadersFrom(signUp.headers);
+    const second = await auth.api.signInEmail({
+      body: { email, password: PASSWORD_A },
+      returnHeaders: true,
     });
-    const userId = (await pool.query('SELECT id FROM "user" WHERE email = $1', [email]))
-      .rows[0].id as string;
-    expect(
-      (await pool.query("SELECT count(*)::int AS n FROM \"session\" WHERE \"userId\" = $1", [userId])).rows[0].n,
-    ).toBe(1);
+    const cookieB = cookieHeadersFrom(second.headers);
+    const userId = (
+      await pool.query('SELECT id FROM "user" WHERE email = $1', [email])
+    ).rows[0].id as string;
+    expect(await sessionCount(email)).toBe(2);
 
     // Mimic the library-written reset verification row EXACTLY: Better Auth
     // stores `identifier = "reset-password:<token>"`, `value = <userId>`
@@ -241,48 +350,114 @@ describeDb("auth lifecycle + child profiles (#24)", () => {
       [randomUUID(), `reset-password:${token}`, userId],
     );
 
-    // The resetPassword completion through the library with the reset token.
+    // Reset through the runtime instance — NO app-level revoke call: the
+    // flag (unit-pinned in auth-options.test.ts) does the revocation inside
+    // the same transaction that consumes the token and writes the password.
     await auth.api.resetPassword({
       body: { newPassword: PASSWORD_B, token },
     });
-    // Old session must be revoked by the pairing (this is what the app's
-    // reset function does after resetPassword succeeds).
-    const revoked = await revokeAllSessionsForUser(userId);
-    expect(revoked).toBe(1);
-    expect(
-      (await pool.query("SELECT count(*)::int AS n FROM \"session\" WHERE \"userId\" = $1", [userId])).rows[0].n,
-    ).toBe(0);
+    expect(await sessionCount(email)).toBe(0);
+    expect(await auth.api.getSession({ headers: cookieA })).toBeNull();
+    expect(await auth.api.getSession({ headers: cookieB })).toBeNull();
+    // Old password rejected, new accepted.
+    await expect(
+      auth.api.signInEmail({ body: { email, password: PASSWORD_A } }),
+    ).rejects.toMatchObject({ status: "UNAUTHORIZED" });
+    await auth.api.signInEmail({ body: { email, password: PASSWORD_B } });
     // Token is single-use: replay is rejected.
     await expect(
       auth.api.resetPassword({ body: { newPassword: PASSWORD_A, token } }),
     ).rejects.toBeTruthy();
-    // New password works, old one dead.
-    await expect(
-      auth.api.signInEmail({ body: { email, password: PASSWORD_A } }),
-    ).rejects.toMatchObject({ status: "UNAUTHORIZED" });
-    const reSignIn = await auth.api.signInEmail({
-      body: { email, password: PASSWORD_B },
-    });
-    expect(reSignIn.user.email).toBe(email);
   });
 
-  it("revokeAllSessionsForUser revokes by user ID (SPEC §Data Model requirement)", async () => {
+  it("password reset: injected revocation failure ROLLS BACK token consumption + password write (hash byte-identical, session intact, safe to retry)", async () => {
     const { getAuthInstance } = await import(
       "../../src/server/auth/instance"
     );
-    const { revokeAllSessionsForUser } = await import(
-      "../../src/server/auth/guard"
-    );
     const auth = getAuthInstance();
-    const email = `revoke-all-${randomUUID()}@test.example`;
-    await auth.api.signUpEmail({ body: { email, password: PASSWORD_A, name: "" } });
-    await auth.api.signInEmail({ body: { email, password: PASSWORD_A } });
-    const userId = (await pool.query('SELECT id FROM "user" WHERE email = $1', [email])).rows[0].id as string;
-    const removed = await revokeAllSessionsForUser(userId);
-    expect(removed).toBeGreaterThanOrEqual(2);
-    expect(
-      (await pool.query("SELECT count(*)::int AS n FROM \"session\" WHERE \"userId\" = $1", [userId])).rows[0].n,
-    ).toBe(0);
+    const email = `resetfail-${randomUUID()}@test.example`;
+    await auth.api.signUpEmail({
+      body: { email, password: PASSWORD_A, name: "" },
+    });
+    const userId = (
+      await pool.query('SELECT id FROM "user" WHERE email = $1', [email])
+    ).rows[0].id as string;
+    const hashBefore = await passwordHashOf(email);
+    const token = randomUUID().replace(/-/g, "");
+    await pool.query(
+      'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "updatedAt") VALUES ($1, $2, $3, now() + interval \'60 minutes\', now())',
+      [randomUUID(), `reset-password:${token}`, userId],
+    );
+
+    const trigger = await injectSessionDeleteFailure(userId);
+    try {
+      // Revocation (inside the library's transaction) fails → nothing
+      // commits.
+      await expect(
+        auth.api.resetPassword({ body: { newPassword: PASSWORD_B, token } }),
+      ).rejects.toBeTruthy();
+      // Password hash byte-identical, the one session intact.
+      expect(await passwordHashOf(email)).toBe(hashBefore);
+      expect(await sessionCount(email)).toBe(1);
+      // Token consumption rolled back with the rest: the SAME token can be
+      // retried once the failure is gone (safe retry, no burned token).
+    } finally {
+      await trigger.drop();
+    }
+    await auth.api.resetPassword({ body: { newPassword: PASSWORD_B, token } });
+    expect(await sessionCount(email)).toBe(0);
+    await expect(
+      auth.api.signInEmail({ body: { email, password: PASSWORD_A } }),
+    ).rejects.toMatchObject({ status: "UNAUTHORIZED" });
+  });
+
+  it("two concurrent password changes + a readiness probe share the max:2 pool without a connection timeout", async () => {
+    // Pool sizing check (tech-lead loop-1 note): the change transaction now
+    // holds one connection across the scrypt operations. Two changes at
+    // once plus a probe on the SHARED pool (the production max:2 bound with
+    // the 2 s connection timeout — the same acquisition path a /readyz
+    // probe takes) must all complete.
+    const { getAuthInstance } = await import(
+      "../../src/server/auth/instance"
+    );
+    const { changePasswordAndRevokeAll } = await import(
+      "../../src/server/auth/password-change"
+    );
+    const { getDatabasePool } = await import("../../src/server/db/pool");
+    const auth = getAuthInstance();
+    const emails = [
+      `conc-a-${randomUUID()}@test.example`,
+      `conc-b-${randomUUID()}@test.example`,
+    ];
+    const cookies: Headers[] = [];
+    for (const email of emails) {
+      const signUp = await auth.api.signUpEmail({
+        body: { email, password: PASSWORD_A, name: "" },
+        returnHeaders: true,
+      });
+      cookies.push(cookieHeadersFrom(signUp.headers));
+    }
+    expect(await sessionCount(emails[0] as string)).toBe(1);
+    expect(await sessionCount(emails[1] as string)).toBe(1);
+
+    const [changeA, changeB, probe, elapsedMs] = await Promise.all([
+      changePasswordAndRevokeAll(PASSWORD_A, PASSWORD_B, cookies[0] as Headers),
+      changePasswordAndRevokeAll(PASSWORD_A, PASSWORD_B, cookies[1] as Headers),
+      getDatabasePool().query("SELECT 1 AS ok"),
+      (async () => {
+        const started = Date.now();
+        await getDatabasePool().query("SELECT 1 AS ok");
+        return Date.now() - started;
+      })(),
+    ]);
+    expect(changeA.clearingSetCookies.length).toBeGreaterThan(0);
+    expect(changeB.clearingSetCookies.length).toBeGreaterThan(0);
+    expect(probe.rows[0].ok).toBe(1);
+    expect(await sessionCount(emails[0] as string)).toBe(0);
+    expect(await sessionCount(emails[1] as string)).toBe(0);
+    // The probe was served within the pool's connection-timeout budget —
+    // no connection timeout occurred (a timeout would have rejected above).
+    expect(elapsedMs).toBeLessThan(2000);
   });
 
   it("the mutation guard fails closed without a request context (origin guard)", async () => {

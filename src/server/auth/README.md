@@ -29,13 +29,16 @@ controls) · ARCH-002 components and boundaries.
   consume round-trips PostgreSQL — TR-10).
 - `guard.ts` — server-function guards: readiness gate
   (`throwUnlessSurfaceReady`), `guardMutation()` (readiness → same-origin →
-  64 KB body bound), rate-limit envelope (429 + Retry-After), and
-  `revokeAllSessionsForUser` (SPEC-sanctioned revocation by user ID).
+  64 KB body bound), and the rate-limit envelope (429 + Retry-After).
+  (Session revocation is owned by the library's transactions — see the
+  reset/change flows below; there is no app-side SQL delete.)
 - `session.ts` — nothing; session reads go through `fns.ts` helpers.
 - `fns.ts` — the auth server functions (the ONLY auth transport; `/api/auth/*`
   stays nitro-gated because no real endpoint exists on this stack): sign-up,
   sign-in, sign-out, sign-out-all, forgot/reset password, change password,
   verify email, resend verification, plus the page gate/session readers.
+- `password-change.ts` — the exported `changePasswordAndRevokeAll`
+  transaction (see the FR-08 flow below); server-only, no client code.
 - `register-checks.ts` — server-start registration of the `auth` (both
   modes) and `smtp` (cloud, config-derived — never a network probe) readiness
   checks on the process-wide `globalThis` registry.
@@ -59,13 +62,23 @@ controls) · ARCH-002 components and boundaries.
   operator configured SMTP. Links expire after 24 hours; the mail rewrites
   the library URL (which points at the gated, never-mounted `/api/auth/*`)
   into the app's own `/verify-email?token=…` page. Resends are rate-limited.
-- Password reset (FR-07): single-use token valid 60 minutes; success revokes
-  every session of the user (T1 F6 pairing — the library's reset leaves
-  sessions alive, so the app revokes by user ID; the token→user mapping reads
-  the library's `verification` row, `identifier = "reset-password:<token>"`).
-- Password change (FR-08): `changePassword` + explicit `revokeSessions`
-  (T1 F5 — the `revokeOtherSessions` flag does not reliably revoke in
-  1.7.28); the caller is signed out everywhere and must re-authenticate.
+- Password reset (FR-07): single-use token valid 60 minutes; the runtime
+  instance sets `emailAndPassword.revokeSessionsOnPasswordReset: true`, so
+  the library consumes the token, writes the password and deletes every
+  session of the user inside ONE adapter transaction — a failure anywhere
+  rolls all three back (review loop 1 P1: revocation can never lag a
+  committed credential change).
+- Password change (FR-08): the exported `changePasswordAndRevokeAll` helper
+  (password-change.ts) wraps `changePassword` (`revokeOtherSessions:
+  false`) + `revokeSessions` in ONE `runWithTransaction` adapter
+  transaction (ADR-002 §1 control 3 order: mutation first, then forced
+  sign-out everywhere; the caller must re-authenticate). Clearing
+  Set-Cookie values are captured inside the transaction and applied only
+  after commit; a revocation failure rolls the credential write back. The
+  helper lives in its own server-only module so every runtime export of
+  fns.ts stays a `createServerFn` (the TanStack Start client transform
+  stubs exactly those — a plain export there leaks the server import chain
+  into the browser bundle).
 - Sessions: database-backed, `HttpOnly` + `SameSite=Lax` + `Path=/` cookies,
   `Secure` whenever `APP_URL` is HTTPS (verified in the E2E evidence), 30-day
   expiry with library refresh-on-activity. Sign-out deletes the row and
@@ -135,7 +148,9 @@ weakens the per-IP budget (the per-email budgets remain).
 - Integration (disposable PostgreSQL 16 at `TEST_DATABASE_URL`; must RUN, not
   skip, in builder evidence): `tests/integration/auth-children.test.ts`
   (sign-up/session shape/cookie flags, password bounds, duplicate-email
-  error shape, F5 and F6 revocation pairings, revoke-by-user-ID, guard
+  error shape, atomic reset/change revocation incl. injected
+  `BEFORE DELETE ON "session"` failure → rollback proofs, wrong-password
+  no-over-revocation, pool concurrency with a readiness probe, guard
   fail-closed, child CRUD + cap + foreign-id 404 + cascade),
   `tests/integration/rate-limit.test.ts` (limits, hashed keys, window reset,
   PROCESS-RESTART persistence through a second pool, pruning, fail-closed),

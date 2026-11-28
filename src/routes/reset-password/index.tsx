@@ -2,7 +2,8 @@
  * Reset-password page (issue #24; FR-07). The reset token arrives as the
  * `?token=` query value written by the server's reset email (the library's
  * own URL form points at the gated, never-mounted /api/auth path). A
- * successful reset revokes every session of the account (F6 pairing).
+ * successful reset revokes every session of the account in the same
+ * library transaction that writes the password.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";

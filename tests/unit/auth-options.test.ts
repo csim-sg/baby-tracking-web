@@ -73,6 +73,21 @@ describe("auth options: migration runner vs runtime instance (carry-forward #8)"
     expect(buildRuntimeAuthOptions().rateLimit?.enabled).toBe(false);
   });
 
+  it("runs resets with revokeSessionsOnPasswordReset ON (FR-07 atomic reset+revocation); the migration runner's schema config does not carry it", () => {
+    // Review loop 1 P1 guard: reset success must consume the token, write
+    // the password and revoke every session in the library's OWN
+    // transaction — this flag is what makes that atomic. If this ever
+    // drifts back to the default (false), the reset flow silently loses its
+    // revocation guarantee.
+    expect(
+      buildRuntimeAuthOptions().emailAndPassword?.revokeSessionsOnPasswordReset,
+    ).toBe(true);
+    const pool = {} as never;
+    expect(
+      authMigrationOptions(pool).emailAndPassword?.revokeSessionsOnPasswordReset,
+    ).toBeUndefined();
+  });
+
   it("disables telemetry (self-host must not phone home)", () => {
     expect(buildRuntimeAuthOptions().telemetry?.enabled).toBe(false);
   });

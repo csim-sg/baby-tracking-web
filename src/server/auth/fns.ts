@@ -25,16 +25,15 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
-import { getDatabasePool } from "../db/pool";
 import {
   applyAuthSetCookies,
   emailVerificationCurrentlyRequired,
   enforceRateLimits,
   guardMutation,
-  revokeAllSessionsForUser,
   setDocumentSecurityHeaders,
 } from "./guard";
 import { appUrl, getAuthInstance } from "./instance";
+import { changePasswordAndRevokeAll } from "./password-change";
 import { normalizeEmail, looksLikeEmail } from "./email";
 
 type EnvelopeError = {
@@ -408,30 +407,15 @@ export const forgotPassword = createServerFn({ method: "POST" })
 export type ResetPasswordResult = Envelope<{ reset: boolean }>;
 
 /**
- * Resolves the user a reset token belongs to by reading the library-owned
- * `verification` row BEFORE the (single-use, row-deleting) reset consumes
- * it. Better Auth writes reset verification rows as
- * `identifier = "reset-password:<token>"`, `value = <userId>` — the same
- * shape the spike recorded (C19/C21). This plumbing exists solely so
- * FR-07's "reset revokes existing sessions" can target the right user when
- * the flow carries no session. Returns null when no live row matches.
- */
-async function userIdForResetToken(token: string): Promise<string | null> {
-  try {
-    const result = await getDatabasePool().query(
-      'SELECT "value" FROM "verification" WHERE "identifier" = $1 AND "expiresAt" > now() LIMIT 1',
-      [`reset-password:${token}`],
-    );
-    const value = result.rows[0]?.value;
-    return typeof value === "string" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Password reset completion (FR-07): single-use token, then EVERY session
- * of the user is revoked (F6 pairing; SPEC-sanctioned user-ID revocation).
+ * Password reset completion (FR-07): the runtime instance runs with
+ * `emailAndPassword.revokeSessionsOnPasswordReset: true` (instance.ts), so
+ * the library consumes the single-use token, writes the new password and
+ * deletes EVERY session row of the user inside ONE adapter transaction
+ * (utils/password.mjs `resetCredentialPassword`). A failure anywhere rolls
+ * all three back — the old password and every session survive together and
+ * this handler returns its error, never a success without revocation
+ * (review loop 1 P1: the previous app-side post-reset revoke was a separate
+ * write and could lag a committed credential change).
  */
 export const resetPassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { token?: string; newPassword?: string })
@@ -451,7 +435,6 @@ export const resetPassword = createServerFn({ method: "POST" })
       return validationError(fields);
     }
 
-    const tokenUserId = await userIdForResetToken(token);
     const auth = getAuthInstance();
     try {
       const outcome = await auth.api.resetPassword({
@@ -460,11 +443,6 @@ export const resetPassword = createServerFn({ method: "POST" })
         returnHeaders: true,
       });
       cookiesFromOutcome(outcome);
-      // F6 pairing: reset success must revoke existing sessions. The token
-      // flow may carry no session, so revoke by user ID (SPEC-sanctioned).
-      if (tokenUserId) {
-        await revokeAllSessionsForUser(tokenUserId);
-      }
       return { ok: true, data: { reset: true } };
     } catch (error) {
       const e = error as { status?: string | number; code?: string };
@@ -484,10 +462,14 @@ export const resetPassword = createServerFn({ method: "POST" })
 export type ChangePasswordResult = Envelope<{ changed: boolean }>;
 
 /**
- * Password change (FR-08). ADR-002 §1 control 3: `revokeOtherSessions` is
- * unreliable in 1.7.28 (F5), so the compliant pairing is changePassword +
- * explicit `revokeSessions` (the authenticated API form) — the caller is
- * signed out everywhere and must re-authenticate.
+ * Password change (FR-08): the atomic `changePasswordAndRevokeAll` pairing
+ * (password-change.ts — credential write + full session revocation in ONE
+ * transaction) — success means the new password is committed AND every
+ * session (this device included) is revoked; the caller is signed out
+ * everywhere and must re-authenticate. Any failure rolls the credential
+ * write back, so a wrong current password (aborts before any write) and a
+ * failed revocation (rolls the write back) both leave the account exactly
+ * as it was.
  */
 export const changePassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { currentPassword?: string; newPassword?: string })
@@ -516,28 +498,15 @@ export const changePassword = createServerFn({ method: "POST" })
     }
     await enforceRateLimits("password-change", session.user.email);
 
-    const auth = getAuthInstance();
     try {
-      await auth.api.changePassword({
-        body: { currentPassword, newPassword, revokeOtherSessions: false },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      // F5 pairing: explicit revocation of ALL sessions (the
-      // revokeOtherSessions flag is unreliable); the current session dies
-      // with the rest, forcing re-authentication (C23b-compliant pattern).
-      // The revocation response's headers (which clear the session cookie)
-      // are what reaches the browser.
-      const revokeOutcome = await auth.api.revokeSessions({
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      if (revokeOutcome instanceof Response) {
-        for (const cookie of revokeOutcome.headers.getSetCookie()) {
-          setResponseHeader("Set-Cookie", cookie);
-        }
-      } else {
-        applyAuthSetCookies(revokeOutcome.headers);
+      // Clearing cookies are applied only after the transaction committed.
+      const { clearingSetCookies } = await changePasswordAndRevokeAll(
+        currentPassword,
+        newPassword,
+        requestHeaders(),
+      );
+      for (const cookie of clearingSetCookies) {
+        setResponseHeader("Set-Cookie", cookie);
       }
       return { ok: true, data: { changed: true } };
     } catch (error) {

@@ -1,8 +1,8 @@
 {
   "audit": "TR-10 single-instance / no-in-process-state audit (issue #67, early slice of #35)",
   "requirement": "SPEC TR-10: no in-process state for sessions, authorization, or data; DB-backed sessions; in-memory rate limits documented as such",
-  "recordedAt": "2026-11-29T10:01:23.138Z",
-  "commit": "c40c903224de979d1de4074fbefb40545631e182",
+  "recordedAt": "2026-11-29T10:16:56.918Z",
+  "commit": "18c79e39e827119de906d2cd5400209cc39cd2b0",
   "toolchain": {
     "node": "v22.23.3",
     "platform": "linux-x64",

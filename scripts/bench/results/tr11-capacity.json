@@ -1,8 +1,8 @@
 {
   "benchmark": "TR-11 capacity exercise (issue #67, early slice of #35)",
   "requirement": "SPEC TR-11: schema and queries support ≥100 accounts, 10 children per account, 50 templates, one log per child/day, 300 entries per log without redesign",
-  "recordedAt": "2026-11-29T10:04:43.497Z",
-  "commit": "c40c903224de979d1de4074fbefb40545631e182",
+  "recordedAt": "2026-11-29T10:17:02.467Z",
+  "commit": "18c79e39e827119de906d2cd5400209cc39cd2b0",
   "toolchain": {
     "node": "v22.23.3",
     "platform": "linux-x64",
@@ -10,7 +10,7 @@
   },
   "database": {
     "version": "PostgreSQL 16.13",
-    "url": "postgres://127.0.0.1:55437/postgres"
+    "url": "postgres://127.0.0.1:55437/bench_rework"
   },
   "topology": "one app instance (production build, self-host) + PostgreSQL 16 container on the SAME host, loopback",
   "hostDbClockOffsetMs": -1,
@@ -18,7 +18,7 @@
     "phaseA": "one account at per-account maximum density: 10 children, 50 templates, 10 logs (one per child, unique dates), 300 entries per log (3000 entries)",
     "phaseB": "100 additional accounts, each 1 child, 2 templates, 1 log, 3 entries (SQL-seeded; user rows inserted into the Better Auth user table)",
     "databaseTotals": {
-      "users": 102,
+      "users": 103,
       "children": 119,
       "templates": 256,
       "logs": 151,
@@ -49,68 +49,68 @@
     "atDensity": {
       "children.list": {
         "n": 20,
-        "min": 3.8,
-        "p50": 4.7,
-        "p95": 6.5,
-        "p99": 14.9,
-        "max": 14.9,
-        "mean": 5.4
+        "min": 4.1,
+        "p50": 5.1,
+        "p95": 10.5,
+        "p99": 14.6,
+        "max": 14.6,
+        "mean": 5.9
       },
       "templates.list": {
         "n": 20,
-        "min": 4.2,
-        "p50": 4.5,
-        "p95": 5.5,
-        "p99": 6.8,
-        "max": 6.8,
-        "mean": 4.7
+        "min": 4.4,
+        "p50": 4.8,
+        "p95": 5.2,
+        "p99": 5.4,
+        "max": 5.4,
+        "mean": 4.8
       },
       "logs.list": {
         "n": 20,
-        "min": 4.6,
-        "p50": 4.9,
-        "p95": 5.2,
-        "p99": 5.5,
-        "max": 5.5,
-        "mean": 4.9
+        "min": 4.5,
+        "p50": 5.1,
+        "p95": 5.6,
+        "p99": 5.6,
+        "max": 5.6,
+        "mean": 5.1
       },
       "logs.get(300-entry log)": {
         "n": 20,
-        "min": 6.7,
-        "p50": 7.2,
-        "p95": 7.5,
-        "p99": 7.5,
-        "max": 7.5,
-        "mean": 7.2
+        "min": 6.4,
+        "p50": 7.8,
+        "p95": 8.3,
+        "p99": 8.5,
+        "max": 8.5,
+        "mean": 7.7
       }
     },
     "afterPopulation": {
       "childrenList": {
         "n": 20,
-        "min": 3,
-        "p50": 3.3,
-        "p95": 3.7,
-        "p99": 4,
-        "max": 4,
-        "mean": 3.3
+        "min": 3.5,
+        "p50": 3.7,
+        "p95": 4.3,
+        "p99": 5,
+        "max": 5,
+        "mean": 3.8
       },
       "templatesList": {
         "n": 20,
-        "min": 3.6,
-        "p50": 4.1,
-        "p95": 4.7,
-        "p99": 4.9,
-        "max": 4.9,
-        "mean": 4.1
+        "min": 4.1,
+        "p50": 4.2,
+        "p95": 5,
+        "p99": 5.4,
+        "max": 5.4,
+        "mean": 4.3
       },
       "logsList": {
         "n": 20,
-        "min": 4.3,
-        "p50": 4.7,
-        "p95": 5.2,
-        "p99": 5.3,
-        "max": 5.3,
-        "mean": 4.8
+        "min": 4.6,
+        "p50": 4.9,
+        "p95": 5.3,
+        "p99": 5.4,
+        "max": 5.4,
+        "mean": 4.9
       }
     },
     "samplesPerOperation": 20

@@ -21,8 +21,8 @@
 // is NOT re-implemented here: it is owned by the committed harness
 // `scripts/e2e/log-print.mjs` (RENDER_BUDGET_MS = 2000, concentrated
 // 16-item/300-entry fixture, PDF separation/no-clipping gates). Record the
-// run you rely on with its commit and environment; see
-// scripts/bench/results/SUMMARY.md.
+// run you rely on with its commit and environment — this script's output
+// links the committed run record under scripts/bench/results/.
 //
 // Usage (build first; the server must already be running):
 //   npm run build
@@ -130,7 +130,8 @@ async function main() {
     printLeg: {
       harness: "scripts/e2e/log-print.mjs",
       renderBudgetMs: 2000,
-      evidence: "committed harness run — see scripts/bench/results/SUMMARY.md for the recorded commit/environment",
+      evidence:
+        "committed record of the harness run for the measured commit: scripts/bench/results/tr02-print-leg.json (same source tree as this file's `commit`); harness gates originally accepted for issue #27: https://github.com/csim-sg/baby-tracking-web/issues/27#issuecomment-7246665723",
       coveredHere: false,
     },
     budgets: {

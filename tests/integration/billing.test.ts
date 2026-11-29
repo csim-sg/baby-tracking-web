@@ -501,6 +501,84 @@ describeDb("cloud billing core (#29)", () => {
     expect((await mirrorRow(userId))?.payment_failed_at).toBeNull();
   });
 
+  it("pinned-version invoice payloads drive the grace through the parent path (AC-09/FR-30)", async () => {
+    const { id: userId } = await insertUser("pinv");
+    await pool.query(
+      `INSERT INTO "subscription"
+        ("user_id", "stripe_customer_id", "stripe_subscription_id", "price_id", "status", "created_at", "updated_at")
+       VALUES ($1, 'cus_pinv_${RUN}', 'sub_pinv_${RUN}', 'price_test_monthly_sgd5', 'active', now(), now())`,
+      [userId],
+    );
+    const { processStripeEvent } =
+      await import("../../src/server/billing/webhook-core");
+
+    // Pinned `2026-11-18.endive` invoice shape: NO top-level
+    // `subscription` key — the reference lives at
+    // `parent.subscription_details.subscription`.
+    const invoiceObject = (id: string, lines: unknown) => ({
+      id,
+      object: "invoice",
+      parent: {
+        type: "subscription_details",
+        subscription_details: { subscription: `sub_pinv_${RUN}` },
+      },
+      lines,
+    });
+
+    const failed = await processStripeEvent(
+      JSON.parse(
+        stripeEventJson(
+          `evt_pinv_failed_${RUN}`,
+          "invoice.payment_failed",
+          invoiceObject("in_pinv_failed", { data: [] }),
+        ),
+      ),
+      { now: NOW },
+    );
+    expect(failed).toEqual({ kind: "processed", outcome: "payment_failed" });
+    expect((await mirrorRow(userId))?.payment_failed_at).toBeTruthy();
+
+    // Renewal paid under the same pinned shape: the failure timestamp is
+    // cleared and the paid period is refreshed from the invoice line.
+    const paidEnd = new Date(NOW.getTime() + GRACE_MS);
+    const paid = await processStripeEvent(
+      JSON.parse(
+        stripeEventJson(
+          `evt_pinv_paid_${RUN}`,
+          "invoice.paid",
+          invoiceObject("in_pinv_paid", {
+            data: [{ period: { end: Math.floor(paidEnd.getTime() / 1000) } }],
+          }),
+        ),
+      ),
+      { now: NOW },
+    );
+    expect(paid).toEqual({ kind: "processed", outcome: "paid" });
+    const recovered = await mirrorRow(userId);
+    expect(recovered?.payment_failed_at).toBeNull();
+    expect(recovered?.current_period_end).toEqual(paidEnd);
+
+    // Neither reference path resolvable (non-string under the pinned
+    // path, no legacy field) → recorded invalid_payload with 2xx
+    // (safely handled, no throw, mirror untouched).
+    const malformed = await processStripeEvent(
+      JSON.parse(
+        stripeEventJson(`evt_pinv_malformed_${RUN}`, "invoice.paid", {
+          id: "in_pinv_malformed",
+          object: "invoice",
+          parent: { subscription_details: { subscription: 42 } },
+          lines: { data: [] },
+        }),
+      ),
+      { now: NOW },
+    );
+    expect(malformed).toEqual({
+      kind: "processed",
+      outcome: "invalid_payload",
+    });
+    expect(await mirrorRow(userId)).toEqual(recovered);
+  });
+
   it("period-end cancellation keeps full access through current_period_end, then locks (AC-10/OD-01)", async () => {
     const { id: userId } = await insertUser("period");
     await pool.query(

@@ -159,6 +159,88 @@ describe("checkout attribution and invoice context (FR-28)", () => {
   });
 });
 
+describe("invoice subscription reference under the pinned API version (2026-11-18.endive)", () => {
+  /**
+   * The pinned-version invoice shape observed on the hosted AC-10 run
+   * (issue #29): an Invoice has NO top-level `subscription` key — the
+   * subscription reference lives at `parent.subscription_details.subscription`;
+   * the invoice line still carries `period.end`.
+   */
+  function pinnedInvoiceObject(
+    subscriptionId: string,
+    periodEndSeconds: number,
+  ): Record<string, unknown> {
+    return {
+      id: "in_1Uh3XbFwXsRznfxfXntth3bY",
+      object: "invoice",
+      parent: {
+        type: "subscription_details",
+        subscription_details: { subscription: subscriptionId },
+      },
+      lines: { data: [{ period: { end: periodEndSeconds } }] },
+    };
+  }
+
+  it("a pinned-version invoice fixture verifies through the real SDK verifier", () => {
+    const payload = eventPayload(
+      "evt_invoice_pinned",
+      "invoice.payment_failed",
+      pinnedInvoiceObject("sub_1", 1799900000),
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const parsed = client().webhooks.constructEvent(
+      payload,
+      signPayload(payload, now),
+      SECRET,
+    );
+    expect(parsed.type).toBe("invoice.payment_failed");
+  });
+
+  it("reads parent.subscription_details.subscription; no top-level subscription key exists", () => {
+    const ctx = invoiceSubscriptionContext(
+      pinnedInvoiceObject("sub_pinned", 1799900000),
+    );
+    expect(ctx.subscriptionId).toBe("sub_pinned");
+    expect(ctx.periodEnd).toEqual(new Date(1799900000 * 1000));
+  });
+
+  it("the legacy top-level subscription field remains the fallback", () => {
+    expect(
+      invoiceSubscriptionContext({ subscription: "sub_legacy" }).subscriptionId,
+    ).toBe("sub_legacy");
+  });
+
+  it("the pinned parent path wins when both references are present", () => {
+    expect(
+      invoiceSubscriptionContext({
+        subscription: "sub_legacy",
+        parent: { subscription_details: { subscription: "sub_pinned" } },
+      }).subscriptionId,
+    ).toBe("sub_pinned");
+  });
+
+  it("malformed shapes stay safe (null outcomes, never throw)", () => {
+    expect(invoiceSubscriptionContext(null).subscriptionId).toBeNull();
+    expect(
+      invoiceSubscriptionContext({ parent: { subscription_details: null } })
+        .subscriptionId,
+    ).toBeNull();
+    expect(
+      invoiceSubscriptionContext({
+        parent: { subscription_details: { subscription: 42 } },
+      }).subscriptionId,
+    ).toBeNull();
+    expect(
+      invoiceSubscriptionContext({
+        parent: { subscription_details: { subscription: "" } },
+      }).subscriptionId,
+    ).toBeNull();
+    expect(
+      invoiceSubscriptionContext({ parent: "not-an-object" }).subscriptionId,
+    ).toBeNull();
+  });
+});
+
 describe("subscriptionUpsertDecision (FR-32 duplicate-subscription guard)", () => {
   function existing(
     overrides: Partial<SubscriptionMirrorRow>,

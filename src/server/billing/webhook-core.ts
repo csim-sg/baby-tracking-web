@@ -36,7 +36,10 @@
  *   the event is recorded and NO access is granted.
  * - `invoice.paid` / `invoice.payment_failed` — grace bookkeeping on the
  *   mirror (`payment_failed_at` first-failure semantics; paid clears it
- *   and refreshes the period end from the invoice line).
+ *   and refreshes the period end from the invoice line). The invoice's
+ *   subscription reference is read from the pinned-version
+ *   `parent.subscription_details.subscription` path, with the legacy
+ *   top-level `subscription` field as fallback (`invoiceSubscriptionContext`).
  * - Any other valid, signature-verified event is recorded (`ignored`) and
  *   acknowledged 2xx.
  *
@@ -113,19 +116,33 @@ export function checkoutSubscriptionId(session: unknown): string | null {
     : null;
 }
 
-/** Extracts the subscription id + item period end from an invoice. */
+/**
+ * Extracts the subscription id + item period end from an invoice.
+ *
+ * Under the pinned API version (`2026-11-18.endive`) an Invoice has NO
+ * top-level `subscription` key — the subscription reference lives at
+ * `parent.subscription_details.subscription`. Legacy payloads (older API
+ * versions) carry the top-level `subscription` field, which remains the
+ * fallback. Both paths and the invoice line are shape-validated: any
+ * malformed shape yields `null` outcomes (recorded `invalid_payload`),
+ * never a throw.
+ */
 export function invoiceSubscriptionContext(invoice: unknown): {
   subscriptionId: string | null;
   periodEnd: Date | null;
 } {
   const inv = invoice as {
     subscription?: unknown;
+    parent?: { subscription_details?: { subscription?: unknown } } | null;
     lines?: { data?: Array<{ period?: { end?: unknown } }> };
   };
+  const parentSubscription = inv?.parent?.subscription_details?.subscription;
   const subscriptionId =
-    typeof inv?.subscription === "string" && inv.subscription
-      ? inv.subscription
-      : null;
+    typeof parentSubscription === "string" && parentSubscription
+      ? parentSubscription
+      : typeof inv?.subscription === "string" && inv.subscription
+        ? inv.subscription
+        : null;
   const rawEnd = inv?.lines?.data?.[0]?.period?.end;
   const periodEnd =
     typeof rawEnd === "number" && Number.isFinite(rawEnd)

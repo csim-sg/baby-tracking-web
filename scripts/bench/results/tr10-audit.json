@@ -1,0 +1,70 @@
+{
+  "audit": "TR-10 single-instance / no-in-process-state audit (issue #67, early slice of #35)",
+  "requirement": "SPEC TR-10: no in-process state for sessions, authorization, or data; DB-backed sessions; in-memory rate limits documented as such",
+  "recordedAt": "2026-11-29T10:01:23.138Z",
+  "commit": "c40c903224de979d1de4074fbefb40545631e182",
+  "toolchain": {
+    "node": "v22.23.3",
+    "platform": "linux-x64",
+    "npm": "10.9.9"
+  },
+  "method": "static source inspection of src/server/** with exact grep evidence above, plus optional live to_regclass corroboration; LIMITATION: source inspection, not an exhaustive formal proof",
+  "checks": [
+    {
+      "id": "S1",
+      "claim": "Better Auth is configured with the shared PostgreSQL pool as its database (sessions are database rows, not memory)",
+      "pass": true,
+      "evidence": "src/server/auth/instance.ts builds betterAuth(buildRuntimeAuthOptions()) where baseAuthOptions(getDatabasePool()) feeds the shared pg Pool into `database` (src/server/auth/base-options.ts); 30-day database-backed sessions"
+    },
+    {
+      "id": "S2",
+      "claim": "no secondary (in-process/memory) session storage is configured",
+      "pass": true,
+      "evidence": "no `secondaryStorage` key in src/server/auth/instance.ts"
+    },
+    {
+      "id": "S3",
+      "claim": "the rate limiter's only storage is the PostgreSQL rate_limit table (single atomic upsert per consume)",
+      "pass": true,
+      "evidence": "src/server/auth/rate-limit.ts consumeWithExecutor() runs one INSERT … ON CONFLICT upsert against the rate_limit table; every consume round-trips PostgreSQL"
+    },
+    {
+      "id": "S4",
+      "claim": "no in-process rate-limit counters (no module-level Map/Set state in the limiter)",
+      "pass": true,
+      "evidence": "grep of src/server/auth/rate-limit.ts finds no `new Map(`/`new Set(` module state"
+    },
+    {
+      "id": "S5",
+      "claim": "no module-level Map/Set mutable state exists in src/server/** (column-0 declarations only — function-local Sets are per-call values; any module-level `new Set(` must be a never-mutated constant lookup table; the readiness registry is the only global and holds readiness check FUNCTIONS — not session, authorization, or data state; issue #22)",
+      "pass": true,
+      "evidence": "state hits in src/server/**: [{\"file\":\"src/server/handlers/digital-gate-middleware.ts\",\"line\":46,\"text\":\"const DIGITAL_EXACT_PATHS = new Set([\"},{\"file\":\"src/server/runtime-config.ts\",\"line\":45,\"text\":\"const LAUNCH_FLAG_VALUES = new Set([\\\"true\\\", \\\"false\\\"]);\"}]; mutated sets: []; globalThis keys: [\"globalThis.__toddlebook_digital_dependency_checks__\"]"
+    },
+    {
+      "id": "S6",
+      "claim": "authorization is derived per request from the database-backed session (no cached identity): every server-function boundary calls auth.api.getSession({ headers })",
+      "pass": true,
+      "evidence": "files resolving the session per request (8): [\"server/auth/fns.ts\",\"server/care/children-fns.ts\",\"server/care/entries-fns.ts\",\"server/care/logs-fns.ts\",\"server/care/templates-fns.ts\",\"server/handlers/digital-gate-middleware.ts\",\"server/handlers/export.ts\",\"server/marketing/settings-fns.ts\"]"
+    },
+    {
+      "id": "S7",
+      "claim": "care services keep all data in PostgreSQL (no filesystem/in-process data path)",
+      "pass": true,
+      "evidence": "node:fs/write hits in src/server/care/**: []"
+    },
+    {
+      "id": "S8",
+      "claim": "the limiter's instance behavior is documented in code (counters survive instance replacement because every consume round-trips PostgreSQL)",
+      "pass": true,
+      "evidence": "src/server/auth/rate-limit.ts storage-contract comment: 'counters survive instance replacement because every consume() round-trips PostgreSQL (no in-process state — TR-10)'"
+    },
+    {
+      "id": "S9",
+      "claim": "the live schema contains the DB-backed session and rate_limit tables (corroborates S1/S3)",
+      "pass": true,
+      "evidence": "to_regclass: {\"session\":\"session\",\"rate_limit\":\"rate_limit\",\"day_log\":\"day_log\"}"
+    }
+  ],
+  "pass": true,
+  "conclusion": "sessions are PostgreSQL rows (Better Auth + shared pool, no secondary storage); authorization is re-derived per request from the DB session; care data lives only in PostgreSQL; the limiter's only storage is the rate_limit table (per-instance memory is not used for limits); the single globalThis key holds readiness check functions only. All limits are therefore instance-independent and adding instances later requires no schema change."
+}

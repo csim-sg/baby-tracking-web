@@ -10,6 +10,47 @@ permissions:
   contents: read
 
 jobs:
+  # Blocking gate: tsc --noEmit must pass on Node 22 (issue #67, early
+  # slice of #35). No continue-on-error / skip semantics anywhere.
+  typecheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  # Blocking gate: the DB-less unit suite ONLY (npx vitest run tests/unit).
+  # Deliberately path-filtered so the DB-gated integration files under
+  # tests/integration/ are never counted as passing evidence — running the
+  # integration suite in CI (PostgreSQL service container) is residual
+  # issue #35, not this slice. The full log is published as a durable
+  # artifact even when the suite fails.
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run DB-less unit suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx vitest run tests/unit 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+      - name: Upload unit test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-log
+          path: ${{ runner.temp }}/unit-tests.log
+          retention-days: 30
+
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -146,4 +146,88 @@ describeDb("PostgreSQL-backed rate limiter (#24; ADR-002 §1 control 2)", () => 
     );
     expect(outcome.allowed).toBe(false);
   });
+
+  // Deterministic clock-offset regressions (#35/#67). The horizon mixes the
+  // host clock (Date.now()) with the DB-sourced `window_start`, so the
+  // constructed SQL windows below prove the 1..windowSeconds contract on
+  // ANY host↔database clock offset — no ambient skew is depended on.
+  // Each case trips the limit first (3 calls, 600 s window), then rewrites
+  // the row's window_start explicitly in SQL before the measured consume.
+  it("a database clock AHEAD cannot push the horizon past the window (would previously read ≥601)", async () => {
+    const identifier = `ahead-${randomUUID()}@test.example`;
+    for (let count = 1; count <= 3; count += 1) {
+      const result = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+      expect(result.allowed).toBe(true);
+    }
+    // window_start 5 s in the DB's future: elapsed goes NEGATIVE and the
+    // unclamped horizon is ceil(600 + 5 + offset) ≥ 605 — exactly the
+    // recorded #24 flake (601 observed against a DB clock ~1–1.7 s ahead).
+    await pool.query(
+      'UPDATE "rate_limit" SET "window_start" = now() + interval \'5 seconds\' WHERE "key" = $1',
+      [rateLimitKey(SCOPE, identifier)],
+    );
+    const blocked = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.count).toBe(4);
+    expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(blocked.retryAfterSeconds).toBeLessThanOrEqual(600);
+  });
+
+  it("a database clock BEHIND keeps the horizon inside the window (near-expiry, not clamped up)", async () => {
+    const identifier = `behind-${randomUUID()}@test.example`;
+    for (let count = 1; count <= 3; count += 1) {
+      const result = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+      expect(result.allowed).toBe(true);
+    }
+    // 10 s of the window remain: the horizon must be a real countdown
+    // (strictly below the clamp ceiling), not the full window again.
+    await pool.query(
+      'UPDATE "rate_limit" SET "window_start" = now() - interval \'590 seconds\' WHERE "key" = $1',
+      [rateLimitKey(SCOPE, identifier)],
+    );
+    const blocked = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.count).toBe(4);
+    expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(blocked.retryAfterSeconds).toBeLessThanOrEqual(600);
+    expect(blocked.retryAfterSeconds).toBeLessThan(600);
+  });
+
+  it("the horizon never reaches zero or negative right before expiry", async () => {
+    const identifier = `edge-${randomUUID()}@test.example`;
+    for (let count = 1; count <= 3; count += 1) {
+      const result = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+      expect(result.allowed).toBe(true);
+    }
+    // ~1 s of the window remains: the floor (1) must hold even when the
+    // computed horizon rounds to zero.
+    await pool.query(
+      'UPDATE "rate_limit" SET "window_start" = now() - interval \'599 seconds\' WHERE "key" = $1',
+      [rateLimitKey(SCOPE, identifier)],
+    );
+    const blocked = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(blocked.retryAfterSeconds).toBeLessThanOrEqual(600);
+  });
+
+  it("an expired window resets to a fresh full horizon inside the contract", async () => {
+    const identifier = `expired-${randomUUID()}@test.example`;
+    for (let count = 1; count <= 3; count += 1) {
+      const result = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+      expect(result.allowed).toBe(true);
+    }
+    // Past the window edge: the atomic upsert resets the row (count 1) and
+    // the fresh horizon satisfies the same 1..windowSeconds contract
+    // regardless of the host↔database offset.
+    await pool.query(
+      'UPDATE "rate_limit" SET "window_start" = now() - interval \'601 seconds\' WHERE "key" = $1',
+      [rateLimitKey(SCOPE, identifier)],
+    );
+    const reset = await consumeWithExecutor(pool, SCOPE, identifier, 3, 600);
+    expect(reset.allowed).toBe(true);
+    expect(reset.count).toBe(1);
+    expect(reset.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(reset.retryAfterSeconds).toBeLessThanOrEqual(600);
+  });
 });

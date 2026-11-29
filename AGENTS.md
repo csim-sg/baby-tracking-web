@@ -38,7 +38,7 @@ TanStack Start renders the application with SSR. The printable sheet keeps confi
 - `npm run parity:verify` verifies the served production build against the committed styling baseline. Build and serve the production build first (`npm run build && npm run start`), then run it with `BASE_URL` pointing at that server (see `scripts/parity/README.md`).
 - `npm run parity:capture` captures a parity baseline document. Widening a tolerance or recapturing the committed baseline to make a run pass is a specification change, not a fix.
 
-The styling parity harness under `scripts/parity/` guards visual and print equivalence against the committed baseline (`scripts/parity/baseline/baseline.json`). GitHub Actions CI runs `npm ci`, build, parity verify, and container build; production deployment runs only after successful CI on `main` and only when `DEPLOY_ENABLED=true` (see `README.md` and `.github/workflows/deploy.yaml`). CI does **not** run `npm run typecheck` or `npm test` — those are builder/reviewer evidence until issue #35 wires them into CI.
+The styling parity harness under `scripts/parity/` guards visual and print equivalence against the committed baseline (`scripts/parity/baseline/baseline.json`). GitHub Actions CI runs `npm ci`, `npm run typecheck`, the DB-less unit suite (`npx vitest run tests/unit`), build, parity verify, and container build as blocking jobs; production deployment runs only after successful CI on `main` and only when `DEPLOY_ENABLED=true` (see `README.md` and `.github/workflows/deploy.yaml`).
 
 ## Delivery Workflow
 

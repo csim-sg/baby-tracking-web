@@ -93,10 +93,20 @@ export async function consumeWithExecutor(
       ? row.window_start
       : new Date(String(row.window_start));
   const elapsed = (Date.now() - windowStart.getTime()) / 1000;
+  // The horizon mixes the app's host clock with the DB-sourced `window_start`,
+  // so a database clock AHEAD of the app clock yields a negative `elapsed`
+  // and an unclamped value above `windowSeconds` (e.g. 601 for a 600 s
+  // window — the recorded #24/#35 flake). The contract is 1..windowSeconds:
+  // clamp so the Retry-After hint can never exceed the configured window.
+  // The value stays an approximation bounded by the clock offset; denial
+  // behavior is unchanged.
   return {
     allowed: count <= limit,
     count,
-    retryAfterSeconds: Math.max(1, Math.ceil(windowSeconds - elapsed)),
+    retryAfterSeconds: Math.min(
+      windowSeconds,
+      Math.max(1, Math.ceil(windowSeconds - elapsed)),
+    ),
   };
 }
 

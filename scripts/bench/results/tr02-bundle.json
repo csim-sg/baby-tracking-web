@@ -1,0 +1,74 @@
+{
+  "benchmark": "TR-02 bundle/print evidence (issue #67, early slice of #35)",
+  "requirement": "SPEC TR-02: /app initial SSR HTML ≤ 200 KB gzipped excluding fonts; sheet configuration constants not shipped twice; 300-entry print ≤ 2 s and no clipping",
+  "recordedAt": "2026-11-29T10:01:48.295Z",
+  "commit": "c40c903224de979d1de4074fbefb40545631e182",
+  "toolchain": {
+    "node": "v22.23.3",
+    "platform": "linux-x64",
+    "npm": "10.9.9"
+  },
+  "appSsrHtml": {
+    "bytes": 5027,
+    "gzipBytes": 1954,
+    "budgetBytes": 204800,
+    "pass": true,
+    "note": "the SSR document only; fonts are separate assets and are excluded by construction"
+  },
+  "rootSsrHtmlForContext": {
+    "gzipBytes": 6487,
+    "budgetApplies": false
+  },
+  "fontAssetsReferenced": [],
+  "fontAssetNote": "fonts load as separate woff2/css assets; none are embedded (base64) in the measured HTML document",
+  "sheetConstantsDuplication": {
+    "clientChunksScanned": 22,
+    "markers": [
+      {
+        "marker": "SHEET_LANGUAGES (Bahasa Melayu)",
+        "needle": "Bahasa Melayu",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "SHEET_LANGUAGES (தமிழ்)",
+        "needle": "தமிழ்",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "SHEET_LANGUAGES (한국어)",
+        "needle": "한국어",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "DEFAULT_ITEM_ICONS (breastfeeding:)",
+        "needle": "breastfeeding:",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      }
+    ],
+    "pass": true,
+    "note": "each shared sheet-config marker must appear in exactly one built client chunk (the print route's print-local icon map uses different strings and is FR-04-sanctioned)"
+  },
+  "printLeg": {
+    "harness": "scripts/e2e/log-print.mjs",
+    "renderBudgetMs": 2000,
+    "evidence": "committed harness run — see scripts/bench/results/SUMMARY.md for the recorded commit/environment",
+    "coveredHere": false
+  },
+  "budgets": {
+    "ssrGzipPass": true,
+    "constantsShippedOncePass": true,
+    "pass": true
+  }
+}

@@ -27,6 +27,7 @@ import { defineEventHandler } from "nitro/h3";
 
 import { gateResponseFor } from "../digital-gate";
 import { getDigitalReadiness } from "../readiness";
+import { billingNow } from "../billing/billing-clock";
 import { getStripeClient } from "../billing/stripe-client";
 import {
   processStripeEvent,
@@ -143,7 +144,7 @@ export async function handleStripeWebhookRequest(input: {
 
     // Durable, idempotent processing; duplicates ack 2xx without
     // reprocessing (TR-07). A transient database failure throws → 503.
-    const result = await processStripeEvent(event, { now: new Date() });
+    const result = await processStripeEvent(event, { now: billingNow() });
     return new Response(
       JSON.stringify({
         received: true,

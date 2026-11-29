@@ -37,6 +37,7 @@
 
 import type { Envelope } from "../envelope";
 import { readRuntimeConfig } from "../runtime-config";
+import { billingNow } from "./billing-clock";
 import {
   mapMirrorAccess,
   mirrorIsStale,
@@ -55,7 +56,7 @@ import { reconcileSubscription } from "./reconcile";
  */
 export async function resolveAccess(
   userId: string,
-  now: Date = new Date(),
+  now: Date = billingNow(),
 ): Promise<AccessKind> {
   const config = readRuntimeConfig();
   if (!config.mode.known) {
@@ -109,7 +110,7 @@ export async function resolveAccess(
  */
 export async function requireCareAccess(
   userId: string,
-  now: Date = new Date(),
+  now: Date = billingNow(),
 ): Promise<Envelope<never> | null> {
   const kind = await resolveAccess(userId, now);
   if (kind === "full") {
@@ -142,7 +143,7 @@ export async function requireCareAccess(
  */
 export async function requireSettingsAccess(
   userId: string,
-  now: Date = new Date(),
+  now: Date = billingNow(),
 ): Promise<Envelope<never> | null> {
   const kind = await resolveAccess(userId, now);
   if (kind === "locked") {
@@ -166,7 +167,7 @@ export async function requireSettingsAccess(
  */
 export async function signInAllowedForEmail(
   email: string,
-  now: Date = new Date(),
+  now: Date = billingNow(),
 ): Promise<boolean> {
   const config = readRuntimeConfig();
   if (!config.mode.known || config.mode.value === "selfhost") {

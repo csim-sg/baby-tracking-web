@@ -24,6 +24,7 @@ import {
   snapshotFromStripeSubscription,
   type SubscriptionMirrorRow,
 } from "./subscription-service";
+import { billingNow } from "./billing-clock";
 import { getStripeClient } from "./stripe-client";
 
 /** The injectable snapshot fetcher (test seam — never exposed over HTTP). */
@@ -56,7 +57,7 @@ export async function reconcileSubscription(
   opts: {
     now: Date;
     fetchSnapshot?: SubscriptionSnapshotFetcher;
-  } = { now: new Date() },
+  } = { now: billingNow() },
 ): Promise<ReconcileResult> {
   const row = await getSubscriptionMirror(userId);
   if (!row || row.stripeSubscriptionId === null) {

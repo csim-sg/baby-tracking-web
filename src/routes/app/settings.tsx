@@ -1,10 +1,13 @@
 /**
- * /app settings (issue #24; export control added by issue #28): the
- * account-settings entry point — account email display, password change
- * (atomic credential write + full session revocation), sign-out,
- * sign-out-all (FR-08/FR-11) and the JSON data export link (FR-35;
- * `account.export`). Account deletion is a later slice (#31) and is
- * deliberately absent.
+ * /app settings (issue #24; export control added by issue #28; marketing
+ * consent control added by issue #53): the account-settings entry point —
+ * account email display, password change (atomic credential write + full
+ * session revocation), sign-out, sign-out-all (FR-08/FR-11), the JSON data
+ * export link (FR-35; `account.export`) and the OPTIONAL marketing-data
+ * consent control (FR-12/FR-16), which renders only while
+ * `MARKETING_ENABLED` is on (cloud mode); the flag is absent/false by
+ * default, so this slice ships inert. Account deletion is a later slice
+ * (#31) and is deliberately absent.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -15,15 +18,27 @@ import {
   signOutAll,
   changePassword,
 } from "../../server/auth/fns";
+import {
+  getMarketingSettings,
+  grantMarketingConsent,
+} from "../../server/marketing/settings-fns";
 import { envelopeMessage, Field, Notice, SubmitButton } from "../-auth-ui";
 
 export const Route = createFileRoute("/app/settings")({
-  loader: () => getAppGate(),
+  loader: async () => {
+    const gate = await getAppGate();
+    // Marketing consent control (issue #53). While MARKETING_ENABLED is
+    // absent/false this returns { enabled: false } WITHOUT any session or
+    // store read, and the marketing section below is not rendered at all
+    // (ADR-003 acceptance condition 2: inert before activation).
+    const marketing = await getMarketingSettings();
+    return { gate, marketing };
+  },
   component: SettingsPage,
 });
 
 function SettingsPage() {
-  const gate = Route.useLoaderData();
+  const { gate, marketing } = Route.useLoaderData();
   const session = gate.kind === "ok" ? gate.session : null;
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -91,7 +106,10 @@ function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <section aria-labelledby="account-heading" className="flex flex-col gap-2">
+      <section
+        aria-labelledby="account-heading"
+        className="flex flex-col gap-2"
+      >
         <h1
           id="account-heading"
           className="font-[family-name:var(--font-display)] text-xl font-extrabold text-stone-900"
@@ -100,17 +118,20 @@ function SettingsPage() {
         </h1>
         <p className="text-sm text-stone-700">
           {session.user.email}
-          {gate.kind === "ok" && gate.verificationRequired && (
-            session.user.emailVerified ? (
+          {gate.kind === "ok" &&
+            gate.verificationRequired &&
+            (session.user.emailVerified ? (
               <span className="ml-2 rounded-full border border-[--color-active-line] bg-[--color-active-wash] px-2 py-0.5 text-xs font-medium text-[--color-active-green]">
                 verified
               </span>
-            ) : null
-          )}
+            ) : null)}
         </p>
       </section>
 
-      <section aria-labelledby="password-heading" className="flex flex-col gap-4">
+      <section
+        aria-labelledby="password-heading"
+        className="flex flex-col gap-4"
+      >
         <h2
           id="password-heading"
           className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
@@ -120,7 +141,11 @@ function SettingsPage() {
         <p className="text-sm text-stone-600">
           Changing your password signs you out on every device.
         </p>
-        <form onSubmit={onChangePassword} className="flex max-w-sm flex-col gap-4" noValidate>
+        <form
+          onSubmit={onChangePassword}
+          className="flex max-w-sm flex-col gap-4"
+          noValidate
+        >
           <Field
             label="Current password"
             name="current-password"
@@ -155,8 +180,8 @@ function SettingsPage() {
           Export your data
         </h2>
         <p className="text-sm text-stone-600">
-          Download a JSON copy of your account email, children, templates,
-          logs and entries.
+          Download a JSON copy of your account email, children, templates, logs
+          and entries.
         </p>
         <div>
           <a
@@ -171,7 +196,12 @@ function SettingsPage() {
         </p>
       </section>
 
-      <section aria-labelledby="sessions-heading" className="flex flex-col gap-4">
+      {marketing.enabled && <MarketingConsentSection marketing={marketing} />}
+
+      <section
+        aria-labelledby="sessions-heading"
+        className="flex flex-col gap-4"
+      >
         <h2
           id="sessions-heading"
           className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
@@ -204,5 +234,113 @@ function SettingsPage() {
         </p>
       </section>
     </div>
+  );
+}
+
+/**
+ * The marketing-data consent control (issue #53; FR-12/FR-16). Rendered
+ * ONLY when the server reported `enabled: true` (the flag-on state): while
+ * `MARKETING_ENABLED` is absent/false this component never mounts and no
+ * consent surface exists (ADR-003 acceptance condition 2).
+ *
+ * Grant is an affirmative purpose-specific action recorded under the active
+ * text version; withdrawal always goes through the login-free token flow
+ * (`GET` confirmation + `POST`), so this control only opens that flow. A
+ * `stale_version` state shows as not consented: a grant recorded under an
+ * older text version is not consent until re-granted.
+ */
+function MarketingConsentSection({
+  marketing,
+}: {
+  marketing: Extract<
+    Awaited<ReturnType<typeof getMarketingSettings>>,
+    { enabled: true }
+  >;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const consented = marketing.state === "granted";
+  const available =
+    marketing.state !== "unavailable" && marketing.state !== "granted";
+
+  async function onGrant(event: React.FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+    try {
+      const result = await grantMarketingConsent();
+      if (result.ok) {
+        if (!result.data.applied) {
+          // Flag turned off between render and submit: stay silent and
+          // reload so the section disappears (non-committal no-op).
+          window.location.reload();
+          return;
+        }
+        // Full-document reload so the section reflects the appended event.
+        window.location.reload();
+        return;
+      }
+      setError(result.error.message);
+    } catch (caught) {
+      setError(envelopeMessage(caught, "Could not save your choice."));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="marketing-heading"
+      className="flex flex-col gap-4"
+    >
+      <h2
+        id="marketing-heading"
+        className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+      >
+        Product suggestions (optional)
+      </h2>
+      {error && <Notice tone="error">{error}</Notice>}
+      {marketing.state === "unavailable" ? (
+        <Notice tone="error">
+          Preferences are temporarily unavailable. Try again later.
+        </Notice>
+      ) : (
+        <>
+          <p className="text-sm text-stone-600">{marketing.consentText}</p>
+          <p className="text-xs text-stone-500">
+            Consent text version {marketing.textVersion}.
+            {consented
+              ? " Consent granted — you can withdraw it at any time."
+              : " Currently not allowed."}
+          </p>
+          {consented && marketing.withdrawToken ? (
+            <div>
+              <a
+                href={`/marketing/withdraw?token=${encodeURIComponent(marketing.withdrawToken)}`}
+                className="inline-block rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+              >
+                Withdraw consent
+              </a>
+              <p className="mt-2 text-xs text-stone-500">
+                The withdrawal link works without signing in and can be used
+                once.
+              </p>
+            </div>
+          ) : (
+            available && (
+              <form onSubmit={onGrant} className="flex flex-col gap-3">
+                <SubmitButton pending={pending}>
+                  Allow product suggestions
+                </SubmitButton>
+                <p className="text-xs text-stone-500">
+                  You can withdraw this at any time from this page.
+                </p>
+              </form>
+            )
+          )}
+        </>
+      )}
+    </section>
   );
 }

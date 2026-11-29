@@ -15,6 +15,7 @@ import { Route as AppRouteRouteImport } from './routes/app/route'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as ForgotPasswordIndexRouteImport } from './routes/forgot-password/index'
+import { Route as MarketingWithdrawRouteImport } from './routes/marketing/withdraw'
 import { Route as ResetPasswordIndexRouteImport } from './routes/reset-password/index'
 import { Route as SignInIndexRouteImport } from './routes/sign-in/index'
 import { Route as SignUpIndexRouteImport } from './routes/sign-up/index'
@@ -53,6 +54,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
 const ForgotPasswordIndexRoute = ForgotPasswordIndexRouteImport.update({
   id: '/forgot-password/',
   path: '/forgot-password/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketingWithdrawRoute = MarketingWithdrawRouteImport.update({
+  id: '/marketing/withdraw',
+  path: '/marketing/withdraw',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordIndexRoute = ResetPasswordIndexRouteImport.update({
@@ -106,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/app': typeof AppRouteRouteWithChildren
   '/$': typeof SplatRoute
   '/app/settings': typeof AppSettingsRoute
+  '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app/': typeof AppIndexRoute
   '/forgot-password/': typeof ForgotPasswordIndexRoute
   '/reset-password/': typeof ResetPasswordIndexRoute
@@ -122,6 +129,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/app/settings': typeof AppSettingsRoute
+  '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app': typeof AppIndexRoute
   '/forgot-password': typeof ForgotPasswordIndexRoute
   '/reset-password': typeof ResetPasswordIndexRoute
@@ -140,6 +148,7 @@ export interface FileRoutesById {
   '/app': typeof AppRouteRouteWithChildren
   '/$': typeof SplatRoute
   '/app/settings': typeof AppSettingsRoute
+  '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app/': typeof AppIndexRoute
   '/forgot-password/': typeof ForgotPasswordIndexRoute
   '/reset-password/': typeof ResetPasswordIndexRoute
@@ -159,6 +168,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/$'
     | '/app/settings'
+    | '/marketing/withdraw'
     | '/app/'
     | '/forgot-password/'
     | '/reset-password/'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$'
     | '/app/settings'
+    | '/marketing/withdraw'
     | '/app'
     | '/forgot-password'
     | '/reset-password'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/$'
     | '/app/settings'
+    | '/marketing/withdraw'
     | '/app/'
     | '/forgot-password/'
     | '/reset-password/'
@@ -209,6 +221,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRouteRoute: typeof AppRouteRouteWithChildren
   SplatRoute: typeof SplatRoute
+  MarketingWithdrawRoute: typeof MarketingWithdrawRoute
   ForgotPasswordIndexRoute: typeof ForgotPasswordIndexRoute
   ResetPasswordIndexRoute: typeof ResetPasswordIndexRoute
   SignInIndexRoute: typeof SignInIndexRoute
@@ -258,6 +271,13 @@ declare module '@tanstack/react-router' {
       path: '/forgot-password'
       fullPath: '/forgot-password/'
       preLoaderRoute: typeof ForgotPasswordIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketing/withdraw': {
+      id: '/marketing/withdraw'
+      path: '/marketing/withdraw'
+      fullPath: '/marketing/withdraw'
+      preLoaderRoute: typeof MarketingWithdrawRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password/': {
@@ -354,6 +374,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRouteRoute: AppRouteRouteWithChildren,
   SplatRoute: SplatRoute,
+  MarketingWithdrawRoute: MarketingWithdrawRoute,
   ForgotPasswordIndexRoute: ForgotPasswordIndexRoute,
   ResetPasswordIndexRoute: ResetPasswordIndexRoute,
   SignInIndexRoute: SignInIndexRoute,

@@ -48,6 +48,29 @@ canonical models and ownership.
   assertion, and its internal state must never appear in the FR-35 export
   (#28).
 
+  **Marketing consent tables (`0003_marketing_consent.sql`, SPEC-003 S3,
+  issue #53):** ADR-003 §2/§4/§9 adds `marketing_consent_event` (append-only
+  consent events; the latest event per `(user_id, purpose)` is
+  authoritative; unique nullable `token_jti` gives single-use withdrawal
+  tokens without a token table; FK `user(id) ON DELETE CASCADE`) and
+  `marketing_suppression` (hashed-subject suppression with NO user FK, so a
+  suppression survives account purge; lifecycle is S5/#62). Deliberate
+  contract differences from `rate_limit`:
+
+  - **NOT in `REQUIRED_SCHEMA_TABLES`** (ADR-003 acceptance condition 1):
+    readiness gates auth, care logging and billing; an unavailable optional
+    marketing table must fail the marketing surface closed, never the
+    digital surface. The "exactly N tables" integration assertion counts
+    them (13 tables), the readiness probe does not.
+  - **Excluded from the FR-35 care-data export** (condition 3): the export
+    keeps its explicit care column allowlists and never queries either
+    table; consent records are covered by support-mediated access. S7
+    verifies this behavior.
+  - **Deploy does not migrate**: the operator runs `npm run migrate` before
+    exposing a version that depends on the tables. No code path queries
+    them while `MARKETING_ENABLED` is absent/false — the flag-gated module
+    is `src/server/marketing` (cloud-only, default off; ADR-003 §1).
+
 ## The one-shot command: `npm run migrate`
 
 Run as a separate deployment step BEFORE a new version is exposed, in both

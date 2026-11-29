@@ -153,7 +153,7 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     expect(second.output).not.toContain("FAILED");
   });
 
-  it("exactly the required tables exist: six application + four auth-owned + rate_limit", async () => {
+  it("exactly the required tables exist: six application + four auth-owned + rate_limit + two marketing consent tables", async () => {
     const tables = (
       await query(
         `SELECT table_name FROM information_schema.tables
@@ -166,6 +166,8 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       "care_entry",
       "child_profile",
       "day_log",
+      "marketing_consent_event",
+      "marketing_suppression",
       "rate_limit",
       "session",
       "sheet_template",
@@ -177,8 +179,10 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     for (const name of expected) {
       expect(tables).toContain(name);
     }
-    // No migration-state table beyond the SPEC set + the one disclosed
-    // ADR-002 operational table (rate_limit, issue #24 carry-forward #6).
+    // No migration-state table beyond the SPEC set + the disclosed
+    // operational tables: ADR-002 rate_limit (issue #24) and the two
+    // ADR-003 marketing consent tables (SPEC-003 S3, issue #53; an
+    // AUTHORIZED 11 → 13 table-set change recorded in ADR-003 §9).
     expect(tables).toEqual(expected);
   });
 
@@ -301,9 +305,183 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       "day_log_user_id_log_date_id_idx",
       "day_log_user_id_child_id_log_date_id_idx",
       "care_entry_day_log_id_occurred_time_id_idx",
+      "marketing_consent_event_user_purpose_idx",
     ]) {
       expect(indexes).toContain(expected);
     }
+  });
+
+  it("the ADR-003 marketing tables match the recorded model (columns, checks, unique jti, cascade)", async () => {
+    // Authorized table-set extension (SPEC-003 S3, issue #53; ADR-003 §9).
+    // REQUIRED_SCHEMA_TABLES is deliberately unchanged (condition 1): the
+    // marketing tables must never gate readiness — only this catalog
+    // assertion (and the flag-gated module) knows them.
+    const columns = await query(
+      `SELECT table_name, column_name, data_type, is_nullable, column_default
+         FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name IN ('marketing_consent_event', 'marketing_suppression')
+        ORDER BY table_name, ordinal_position`,
+    );
+    const col = (table: string, name: string) =>
+      columns.find(
+        (row) => row.table_name === table && row.column_name === name,
+      );
+    // marketing_consent_event — append-only events (ADR-003 §2).
+    expect(col("marketing_consent_event", "id")?.data_type).toBe("uuid");
+    expect(col("marketing_consent_event", "id")?.column_default).toContain(
+      "gen_random_uuid",
+    );
+    expect(col("marketing_consent_event", "user_id")?.data_type).toBe("text");
+    expect(col("marketing_consent_event", "user_id")?.is_nullable).toBe("NO");
+    expect(col("marketing_consent_event", "purpose")?.data_type).toBe("text");
+    expect(col("marketing_consent_event", "purpose")?.is_nullable).toBe("NO");
+    expect(col("marketing_consent_event", "action")?.data_type).toBe("text");
+    expect(col("marketing_consent_event", "text_version")?.is_nullable).toBe(
+      "NO",
+    );
+    expect(col("marketing_consent_event", "source")?.data_type).toBe("text");
+    expect(col("marketing_consent_event", "occurred_at")?.data_type).toBe(
+      "timestamp with time zone",
+    );
+    expect(col("marketing_consent_event", "token_jti")?.data_type).toBe("uuid");
+    expect(col("marketing_consent_event", "token_jti")?.is_nullable).toBe(
+      "YES",
+    );
+    // marketing_suppression — hashed subject, NO owner FK (ADR-003 §4).
+    expect(col("marketing_suppression", "subject_hash")?.data_type).toBe(
+      "text",
+    );
+    expect(col("marketing_suppression", "reason")?.is_nullable).toBe("NO");
+    expect(col("marketing_suppression", "source")?.is_nullable).toBe("NO");
+    expect(col("marketing_suppression", "created_at")?.data_type).toBe(
+      "timestamp with time zone",
+    );
+    expect(col("marketing_suppression", "updated_at")?.data_type).toBe(
+      "timestamp with time zone",
+    );
+
+    const constraints = await query(
+      `SELECT conrelid::regclass::text AS table_name, conname, contype,
+              pg_get_constraintdef(oid) AS definition
+         FROM pg_constraint
+        WHERE connamespace = 'public'::regnamespace
+        ORDER BY conname`,
+    );
+    const find = (name: string) =>
+      constraints.find((row) => row.conname === name);
+    const consentFk = find("marketing_consent_event_user_id_fkey");
+    expect(consentFk?.definition).toContain('REFERENCES "user"(id)');
+    expect(consentFk?.definition).toContain("ON DELETE CASCADE");
+    expect(
+      find("marketing_consent_event_purpose_check")?.definition,
+    ).toContain("marketing_data");
+    expect(
+      find("marketing_consent_event_action_check")?.definition,
+    ).toContain("withdrawn");
+    expect(
+      find("marketing_consent_event_source_check")?.definition,
+    ).toContain("account_settings");
+    // token_jti UNIQUE when present (single-use withdrawal tokens; multiple
+    // NULL grants coexist).
+    expect(
+      find("marketing_consent_event_token_jti_key")?.contype,
+    ).toBe("u");
+    expect(find("marketing_suppression_reason_check")?.definition).toContain(
+      "unsubscribe",
+    );
+    expect(find("marketing_suppression_source_check")?.definition).toContain(
+      "operator",
+    );
+    expect(find("marketing_suppression_pkey")?.definition).toContain(
+      "PRIMARY KEY (subject_hash)",
+    );
+    // No marketing table is ready-gated (ADR-003 acceptance condition 1).
+    const { REQUIRED_SCHEMA_TABLES } = await import(
+      "../../src/server/db/database-check"
+    );
+    expect(
+      REQUIRED_SCHEMA_TABLES.filter((table) => table.startsWith("marketing")),
+    ).toEqual([]);
+  });
+
+  it("enforces the marketing event checks, the unique token_jti and the suppression hash key", async () => {
+    const userId = await insertUser("m1");
+    const jti = randomUUID();
+    const insertEvent = (
+      overrides: Record<string, unknown> = {},
+    ): Promise<unknown[]> =>
+      query(
+        `INSERT INTO marketing_consent_event
+           (user_id, purpose, action, text_version, source, token_jti)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [
+          overrides.userId ?? userId,
+          overrides.purpose ?? "marketing_data",
+          overrides.action ?? "granted",
+          overrides.textVersion ?? "2026-11-29.s3-draft.1",
+          overrides.source ?? "account_settings",
+          overrides.tokenJti ?? null,
+        ],
+      );
+
+    await insertEvent();
+    // Multiple grants without a token (NULL jti) coexist under the unique.
+    await insertEvent();
+    // One withdrawal token: the same jti is UNIQUE — replay is rejected at
+    // the database layer (single use without a token table, ADR-003 §7).
+    await insertEvent({
+      action: "withdrawn",
+      source: "account_settings",
+      tokenJti: jti,
+    });
+    await expect(
+      insertEvent({
+        action: "withdrawn",
+        tokenJti: jti,
+      }),
+    ).rejects.toThrow(/marketing_consent_event_token_jti_key/);
+
+    // Check constraints reject out-of-model values.
+    await expect(
+      insertEvent({ purpose: "analytics_data" }),
+    ).rejects.toThrow(/marketing_consent_event_purpose_check/);
+    await expect(
+      insertEvent({ action: "revoked" }),
+    ).rejects.toThrow(/marketing_consent_event_action_check/);
+    await expect(
+      insertEvent({ source: "email_campaign" }),
+    ).rejects.toThrow(/marketing_consent_event_source_check/);
+
+    // Suppression: the hashed subject is the primary key (one row per
+    // subject); the reason/source values are checked.
+    const hash = randomUUID() + randomUUID();
+    await query(
+      `INSERT INTO marketing_suppression (subject_hash, reason, source)
+       VALUES ($1, 'withdrawal', 'account_settings')`,
+      [hash],
+    );
+    await expect(
+      query(
+        `INSERT INTO marketing_suppression (subject_hash, reason, source)
+         VALUES ($1, 'withdrawal', 'account_settings')`,
+        [hash],
+      ),
+    ).rejects.toThrow(/marketing_suppression_pkey/);
+    await expect(
+      query(
+        `INSERT INTO marketing_suppression (subject_hash, reason, source)
+         VALUES ($1, 'bought_list', 'operator')`,
+        [randomUUID() + randomUUID()],
+      ),
+    ).rejects.toThrow(/marketing_suppression_reason_check/);
+    await expect(
+      query(
+        `INSERT INTO marketing_suppression (subject_hash, reason, source)
+         VALUES ($1, 'complaint', 'carrier_pigeon')`,
+        [randomUUID() + randomUUID()],
+      ),
+    ).rejects.toThrow(/marketing_suppression_source_check/);
   });
 
   it("rejects cross-owner child, template and log references at the database layer", async () => {
@@ -440,9 +618,36 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
        VALUES ($1, $2, $3, $4)`,
       [userId, `cus_${randomUUID()}`, "price_test", "active"],
     );
+    // Marketing consent events cascade with the user (ADR-003 §2); the
+    // hashed suppression record has NO user FK and survives the purge
+    // (ADR-003 §4, issue #53).
+    const suppressionHash = randomUUID() + randomUUID();
+    await query(
+      `INSERT INTO marketing_consent_event
+         (user_id, purpose, action, text_version, source)
+       VALUES ($1, 'marketing_data', 'granted', '2026-11-29.s3-draft.1', 'account_settings')`,
+      [userId],
+    );
+    await query(
+      `INSERT INTO marketing_suppression (subject_hash, reason, source)
+       VALUES ($1, 'withdrawal', 'account_settings')`,
+      [suppressionHash],
+    );
     await query(`DELETE FROM "user" WHERE id = $1`, [userId]);
     expect(await query(`SELECT id FROM day_log WHERE id = $1`, [log2])).toHaveLength(0);
     expect(await query(`SELECT user_id FROM subscription WHERE user_id = $1`, [userId])).toHaveLength(0);
     expect(await query(`SELECT id FROM child_profile WHERE user_id = $1`, [userId])).toHaveLength(0);
+    expect(
+      await query(
+        `SELECT id FROM marketing_consent_event WHERE user_id = $1`,
+        [userId],
+      ),
+    ).toHaveLength(0);
+    expect(
+      await query(
+        `SELECT subject_hash FROM marketing_suppression WHERE subject_hash = $1`,
+        [suppressionHash],
+      ),
+    ).toHaveLength(1);
   });
 });

@@ -33,6 +33,14 @@ import tailwindcss from "@tailwindcss/vite";
 //   digital gate middleware admits exactly this path (bounded matcher) and
 //   carries the unauthenticated 302; the handler re-checks readiness and the
 //   session itself (defense in depth, FR-13).
+// - POST /marketing/withdraw (issue #53): the login-free consent-withdrawal
+//   MUTATION (ADR-003 condition 6 — this stack's documents are GET-only, so
+//   the state change is a Nitro POST handler; `method: "POST"` leaves the
+//   GET confirmation document to its SSR route). The route is deliberately
+//   NOT added to the digital-gate enumeration: no session is required and
+//   the endpoint is gated only by its own flag. The GET document carries
+//   no-store/no-referrer via the /marketing/** route rules below, and
+//   /marketing/** never loads GTM (the root render flag is `/`-only).
 const serverHandlers = [
   {
     route: "/**",
@@ -44,6 +52,11 @@ const serverHandlers = [
   {
     route: "/app/settings/export",
     handler: "./src/server/handlers/export.ts",
+  },
+  {
+    route: "/marketing/withdraw",
+    method: "POST" as const,
+    handler: "./src/server/handlers/marketing-withdraw.ts",
   },
   {
     route: "/api/auth/**",
@@ -63,10 +76,45 @@ const digitalSecurityHeaders = {
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
 };
-const digitalSecurityRouteRules = Object.fromEntries(
-  ["/app", "/app/**", "/sign-in", "/sign-up", "/forgot-password", "/reset-password", "/verify-email"].map(
-    (route) => [route, { headers: digitalSecurityHeaders }],
-  ),
+const digitalSecurityRouteRules: Record<
+  string,
+  { headers: Record<string, string> }
+> = Object.fromEntries(
+  (
+    [
+      "/app",
+      "/app/**",
+      "/sign-in",
+      "/sign-up",
+      "/forgot-password",
+      "/reset-password",
+      "/verify-email",
+    ] as const
+  )
+    .map(
+      (route) =>
+        [
+          route,
+          { headers: digitalSecurityHeaders as Record<string, string> },
+        ] as [string, { headers: Record<string, string> }],
+    )
+    .concat([
+      // /marketing/** (issue #53): the renderer does not forward SSR-set
+      // headers, so the login-free withdrawal documents carry no-store +
+      // no-referrer (plus nosniff/DENY) as static route rules. The token
+      // arrives in a query/form value no cache or referrer may retain.
+      [
+        "/marketing/**",
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+          },
+        },
+      ],
+    ]),
 );
 
 export default defineConfig({

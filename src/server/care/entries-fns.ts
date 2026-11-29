@@ -28,6 +28,7 @@ import {
   validateOccurredTime,
 } from "../../domain/care-values";
 import { enforceRateLimits, guardMutation } from "../auth/guard";
+import { requireCareAccess } from "../billing/entitlement";
 import { getAuthInstance } from "../auth/instance";
 import {
   notFoundError,
@@ -71,6 +72,10 @@ export const createEntryFn = createServerFn({ method: "POST" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     const rejection = payloadRejection(data, [
       "dayLogId",
@@ -145,6 +150,10 @@ export const updateEntryFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
+    }
     const rejection = payloadRejection(data, [
       "id",
       "updatedAt",
@@ -208,6 +217,10 @@ export const deleteEntryFn = createServerFn({ method: "POST" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     const rejection = payloadRejection(data, ["id"]);
     if (rejection) {

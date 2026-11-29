@@ -95,9 +95,10 @@ export function getRegisteredDependencyChecks(): readonly DependencyCheck[] {
 
 /**
  * Dependencies each mode's enabled digital surface depends on. A dependency
- * without a registered check is reported `uninitialized` — no dependency
- * module exists in the repository yet (schema slice #23 wires the database
- * check; auth/email follow in #24; billing in #29).
+ * without a registered check is reported `uninitialized`. Since #29 all
+ * four catalog entries register at server start (`database` #23, `auth` +
+ * `smtp` #24, `stripe` #29 — the cloud-only Stripe dependency, evaluated
+ * config-derived so no network probe can delay readiness).
  */
 const DEPENDENCY_CATALOG: Array<{
   name: DependencyName;

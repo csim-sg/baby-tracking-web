@@ -52,8 +52,7 @@ type EnvelopeError = {
 };
 
 export type Envelope<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: EnvelopeError };
+  { ok: true; data: T } | { ok: false; error: EnvelopeError };
 
 export type SessionView = {
   user: { id: string; email: string; emailVerified: boolean };
@@ -75,13 +74,19 @@ function genericError(): Envelope<never> {
 }
 
 /** Maps a Better Auth APIError to a non-distinguishing envelope. */
-function authErrorEnvelope(statusName: string | undefined, fallback: string): Envelope<never> {
+function authErrorEnvelope(
+  statusName: string | undefined,
+  fallback: string,
+): Envelope<never> {
   switch (statusName) {
     case "UNAUTHORIZED":
     case "INVALID_EMAIL_OR_PASSWORD":
       return {
         ok: false,
-        error: { code: "UNAUTHENTICATED", message: "Invalid email or password." },
+        error: {
+          code: "UNAUTHENTICATED",
+          message: "Invalid email or password.",
+        },
       };
     case "FORBIDDEN":
     case "EMAIL_NOT_VERIFIED":
@@ -157,13 +162,16 @@ export const getAuthFlags = createServerFn({ method: "GET" }).handler(
 );
 
 /**
- * The /app gate data: session + capabilities in one server round trip.
- * Returns the gate payload when the surface is unavailable; the route's
- * beforeLoad throws it as a verbatim Response.
+ * The /app gate data: session + entitlement + capabilities in one server
+ * round trip. Returns the gate payload when the surface is unavailable;
+ * the route's beforeLoad throws it as a verbatim Response. Since #29 a
+ * locked/non-paying cloud account is refused here (no data surface —
+ * FR-11/FR-27/FR-33; OD-01): no read-only experience exists.
  */
 export type AppGate =
   | { kind: "unauthenticated" }
   | { kind: "unverified"; email: string }
+  | { kind: "locked" }
   | {
       kind: "ok";
       session: NonNullable<SessionView>;
@@ -183,6 +191,14 @@ export const getAppGate = createServerFn({ method: "GET" }).handler(
     const verificationRequired = emailVerificationCurrentlyRequired();
     if (verificationRequired && !session.user.emailVerified) {
       return { kind: "unverified", email: session.user.email };
+    }
+    // Entitlement at the boundary (FR-27/FR-33): a locked/non-paying
+    // account is refused any data surface — including through an existing
+    // session captured before the transition (defense in depth; the
+    // transition itself already revoked the session rows server-side).
+    const { resolveAccess } = await import("../billing/entitlement");
+    if ((await resolveAccess(session.user.id)) === "locked") {
+      return { kind: "locked" };
     }
     return { kind: "ok", session, verificationRequired };
   },
@@ -270,7 +286,15 @@ export const signUp = createServerFn({ method: "POST" })
 
 export type SignInResult = Envelope<{ email: string }>;
 
-/** Sign-in (FR-05/FR-06). Unverified cloud sign-ins are blocked by the library. */
+/**
+ * Sign-in (FR-05/FR-06). Unverified cloud sign-ins are blocked by the
+ * library. Since #29 (FR-33/AC-10; OD-01), a locked/non-paying cloud
+ * account is refused BEFORE a session is minted: the pre-check resolves
+ * the mirror (reconciling a stale/past_due one with the bounded call) and
+ * answers the SAME generic invalid-credentials envelope, so no account
+ * existence or state is disclosed and no session row is ever created for
+ * a locked account. There is deliberately NO locked-user login exception.
+ */
 export const signIn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string; password?: string })
   .handler(async ({ data }): Promise<SignInResult> => {
@@ -288,6 +312,12 @@ export const signIn = createServerFn({ method: "POST" })
       return validationError(fields);
     }
     await enforceRateLimits("sign-in", email);
+
+    // Locked/non-paying refusal (before the library mints a session).
+    const { signInAllowedForEmail } = await import("../billing/entitlement");
+    if (!(await signInAllowedForEmail(email))) {
+      return authErrorEnvelope("UNAUTHORIZED", "Sign-in failed. Try again.");
+    }
 
     const auth = getAuthInstance();
     try {
@@ -472,7 +502,9 @@ export type ChangePasswordResult = Envelope<{ changed: boolean }>;
  * as it was.
  */
 export const changePassword = createServerFn({ method: "POST" })
-  .validator((d: unknown) => d as { currentPassword?: string; newPassword?: string })
+  .validator(
+    (d: unknown) => d as { currentPassword?: string; newPassword?: string },
+  )
   .handler(async ({ data }): Promise<ChangePasswordResult> => {
     await guardMutation();
     const currentPassword =

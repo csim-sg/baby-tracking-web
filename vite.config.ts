@@ -25,8 +25,15 @@ import tailwindcss from "@tailwindcss/vite";
 //   build. Server functions invoked by the rendered pages gate themselves
 //   (src/server/auth/guard.ts) — a direct RPC call cannot bypass the gate.
 // - /api/auth/** stays fail-closed because no real endpoint exists on this
-//   stack (F4: auth runs through server functions, not an HTTP mount), and
-//   /api/stripe/webhook stays gated until billing (#29).
+//   stack (F4: auth runs through server functions, not an HTTP mount).
+// - /api/stripe/webhook (issue #29): the real signed, idempotent Stripe
+//   webhook handler — raw-body signature verification (no session, no
+//   origin guard, and deliberately NOT the server-function 64 KB body
+//   bound), event-id idempotency with 2xx only after durable processing,
+//   and 5xx on transient failure so Stripe retries (FR-30/TR-07). The
+//   digital gate middleware admits exactly this path and carries the
+//   fail-closed contract (404 in self-host, 503 when cloud dependencies
+//   are down); the handler re-checks readiness and the mode itself.
 // - /app/settings/export (issue #28): the `account.export` endpoint — a real
 //   JSON attachment with `Cache-Control: no-store` and a real 413 over the
 //   32 MB cap (FR-35), which a server function cannot deliver (D1). The
@@ -64,7 +71,7 @@ const serverHandlers = [
   },
   {
     route: "/api/stripe/webhook",
-    handler: "./src/server/handlers/digital-fail-closed.ts",
+    handler: "./src/server/handlers/stripe-webhook.ts",
   },
 ];
 

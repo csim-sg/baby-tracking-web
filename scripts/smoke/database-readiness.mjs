@@ -16,7 +16,9 @@
 // - GET /readyz JSON: checks contains { name: "database", status } AND
 //   { name: "auth", status } (issue #24: the auth check is registered at
 //   server start alongside the database check — both evaluated on the very
-//   first cold-start request, never "uninitialized"; stripe stays #29);
+//   first cold-start request, never "uninitialized"; since #29 a digital-
+//   enabled cloud also evaluates the registered `stripe` check while
+//   self-host has none);
 // - when ok is requested, the database entry is "ok"; when fail is
 //   requested, "fail" with a SANITIZED detail (no URL/scheme, no "@", no
 //   credential-ish material, no driver error text);
@@ -80,8 +82,10 @@ check(
 
 // Issue #24: the auth check is registered at server start too — it must be
 // evaluated on the same cold-start request (ok when the database is ok, a
-// sanitized failure otherwise; never "uninitialized"), and stripe must stay
-// uninitialized until #29 registers it.
+// sanitized failure otherwise; never "uninitialized"). Since #29 the
+// cloud-only `stripe` check is registered as well: a digital-enabled CLOUD
+// surface evaluates it (ok|fail — never "uninitialized"), while self-host
+// has no stripe catalog entry and never reads Stripe (FR-26).
 const authCheck = (parsed?.checks ?? []).find((c) => c.name === "auth");
 check(
   `checks contains auth, evaluated (never uninitialized)`,
@@ -97,11 +101,19 @@ if (parsed?.digitalEnabled) {
   const stripeCheck = (parsed?.checks ?? []).find(
     (c) => c.name === "stripe",
   );
-  check(
-    "stripe stays uninitialized until #29 (cloud readiness 200 must not be claimed)",
-    stripeCheck === undefined || stripeCheck.status === "uninitialized",
-    `checks ${JSON.stringify(parsed?.checks)}`,
-  );
+  if (parsed.mode === "cloud") {
+    check(
+      "cloud: stripe check evaluated since #29 (never uninitialized)",
+      stripeCheck !== undefined && stripeCheck.status !== "uninitialized",
+      `checks ${JSON.stringify(parsed?.checks)}`,
+    );
+  } else {
+    check(
+      "self-host: no stripe check (never reads Stripe)",
+      stripeCheck === undefined,
+      `checks ${JSON.stringify(parsed?.checks)}`,
+    );
+  }
 }
 
 if (expectedDatabaseStatus === "fail") {

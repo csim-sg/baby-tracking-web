@@ -29,6 +29,7 @@ import {
   validateLogDate,
 } from "../../domain/care-values";
 import { guardMutation, throwUnlessSurfaceReady } from "../auth/guard";
+import { requireCareAccess } from "../billing/entitlement";
 import { getAuthInstance } from "../auth/instance";
 import {
   notFoundError,
@@ -63,6 +64,10 @@ export const listLogsFn = createServerFn({ method: "GET" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     const rejection = payloadRejection(data, ["cursor", "childId"]);
     if (rejection) {
@@ -99,6 +104,10 @@ export const getLogFn = createServerFn({ method: "GET" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     const rejection = payloadRejection(data, ["id", "childId", "date"]);
     if (rejection) {
@@ -142,6 +151,10 @@ export const createLogFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
+    }
     const rejection = payloadRejection(data, ["childId", "date", "templateId"]);
     if (rejection) {
       return validationError({ [rejection.field]: rejection.problem });
@@ -161,6 +174,10 @@ export const deleteLogFn = createServerFn({ method: "POST" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     const rejection = payloadRejection(data, ["id", "confirm"]);
     if (rejection) {

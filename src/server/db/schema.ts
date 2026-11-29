@@ -180,10 +180,7 @@ export const careEntries = pgTable(
       .defaultNow(),
   },
   (t) => [
-    check(
-      "care_entry_item_index_check",
-      sql`${t.itemIndex} between 0 and 15`,
-    ),
+    check("care_entry_item_index_check", sql`${t.itemIndex} between 0 and 15`),
     unique("care_entry_day_log_id_client_key_key").on(t.dayLogId, t.clientKey),
     foreignKey({
       name: "care_entry_day_log_id_fkey",
@@ -212,10 +209,16 @@ export const subscriptions = pgTable("subscription", {
   priceId: text("price_id").notNull(),
   status: text("status").notNull(),
   currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
-  cancelAtPeriodEnd: boolean("cancel_at_period_end")
-    .notNull()
-    .default(false),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
   paymentFailedAt: timestamp("payment_failed_at", { withTimezone: true }),
+  /**
+   * Durable timestamp at which subscription access ended (issue #29;
+   * ADR-002 §6). Set once per transition to locked/non-paying, cleared
+   * when the mirror returns to an access-granting state. #31 computes the
+   * two-month retention window from it. A set value is NOT a read-only
+   * state — the account is locked (FR-33/FR-36).
+   */
+  accessEndAt: timestamp("access_end_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

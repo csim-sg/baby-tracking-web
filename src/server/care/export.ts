@@ -2,14 +2,18 @@
  * Owner-scoped JSON export service (issue #28; SPEC §Server operations
  * `account.export`; §Contracts → Export v1; FR-35; AC-14; TR-12/TR-13).
  *
- * Operation class: READ (SPEC operation table). No entitlement layer exists
- * yet (src/server/billing is absent): the export is session-gated only and
- * MUST stay reachable without an active subscription and for read-only
- * accounts (FR-11/FR-33) — #29/#30 compose entitlement over this later.
- * Marked `read` for that composition. No rate-limit policy (D10: ADR-002
- * §1 control 2 names auth actions and entry writes, not owner reads). The
- * `export.created` observability event (SPEC §Observability) is #33's and
- * is deliberately not emitted here.
+ * Operation class: READ (SPEC operation table), an account-settings
+ * surface (FR-11). Since #29 the entitlement composes at the BOUNDARY
+ * (src/server/handlers/export.ts + the server functions) — this serializer
+ * itself stays billing-free (ARCH-002: care services import no Stripe,
+ * subscription state or deployment mode). Reachability since #29: a
+ * `full` account and the never-subscribed billing-only onboarding can
+ * export while they have login access; a locked/non-paying account after
+ * access ends cannot — there is no read-only lapse state or settings
+ * exception (FR-25/FR-27/FR-33; OD-01). No rate-limit policy (D10:
+ * ADR-002 §1 control 2 names auth actions and entry writes, not owner
+ * reads). The `export.created` observability event (SPEC §Observability)
+ * is #33's and is deliberately not emitted here.
  *
  * Contract (D2): the document shape is EXACTLY the SPEC `Export v1` key
  * set — `schema_version: 1`, `exported_at`, `account.email`, `children`,

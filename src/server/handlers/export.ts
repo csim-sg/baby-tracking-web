@@ -1,7 +1,8 @@
 /**
  * GET /app/settings/export — the `account.export` HTTP endpoint (issue #28;
  * FR-35; SPEC §Routes `/app/settings`; §Server operations `account.export`;
- * §Error Handling "Export too large or generation failure"; AC-14).
+ * §Error Handling "Export too large or generation failure"; AC-14; #29
+ * entitlement).
  *
  * D1: a REAL nitro handler, not a server function — the contract is a real
  * JSON attachment with `Cache-Control: no-store` and a real 413 over cap,
@@ -11,18 +12,25 @@
  * with a bounded matcher and performs the session-boundary 302 for
  * unauthenticated requests (`/sign-in?return=%2Fapp%2Fsettings%2Fexport`).
  *
- * Operation class: READ (SPEC operation table) — marked here so #29/#30
- * compose entitlement over it. It MUST stay reachable without an active
- * subscription and for read-only accounts (FR-11/FR-33); no Stripe or
- * subscription state is imported. No rate-limit policy (D10). GET only; no
- * request body is read; no origin guard (non-GET guard rules do not apply).
+ * Operation class: READ (SPEC operation table); account-settings surface
+ * (FR-11). Since #29 the entitlement composes here at the boundary: the
+ * export stays reachable for a `full` account and for the never-subscribed
+ * billing-only onboarding (settings remain available while the user has
+ * login access, FR-11), and is DENIED for a locked/non-paying account
+ * after access ends — there is no read-only lapse state and no settings
+ * exception (FR-25/FR-27/FR-33; OD-01). No Stripe or subscription state is
+ * imported (the serializer stays billing-free; the entitlement decision
+ * comes from the boundary module). No rate-limit policy (D10). GET only;
+ * no request body is read; no origin guard (non-GET guard rules do not
+ * apply).
  *
  * Defense in depth (FR-13): the handler re-checks readiness and the
  * session itself — the middleware gate is not the only check. Not
  * ready → the exact #22 gate body/status (503 naming the failure);
- * launch-disabled → 404; no session → the 401 envelope; serialization or
- * database failure → 503 (never a partial file). The middleware normally
- * serves the first three before the handler is reached.
+ * launch-disabled → 404; no session → the 401 envelope; locked → the 403
+ * envelope; serialization or database failure → 503 (never a partial
+ * file). The middleware normally serves the first three before the
+ * handler is reached.
  *
  * D11: the 200 response is `application/json; charset=utf-8`,
  * `content-disposition: attachment; filename="toddlebook-export-<date>.json"`
@@ -112,6 +120,20 @@ export function unauthenticatedResponse(): Response {
   );
 }
 
+/** 403 envelope: locked/non-paying accounts have no settings exception. */
+export function lockedResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: {
+        code: "FORBIDDEN",
+        message: "This account no longer has subscription access.",
+      },
+    }),
+    { status: 403, headers: EXPORT_JSON_HEADERS },
+  );
+}
+
 /**
  * The request core, factored out of the nitro event so tests can drive the
  * real statuses/headers/bodies in-process (the handler wiring is proven by
@@ -138,6 +160,13 @@ export async function handleExportRequest(
     const session = await getAuthInstance().api.getSession({ headers });
     if (!session?.user) {
       return unauthenticatedResponse();
+    }
+    // #29 entitlement at the boundary (FR-11/FR-25/FR-27/FR-33): settings
+    // stay reachable for billing-only onboarding, denied after access ends.
+    const { requireSettingsAccess } = await import("../billing/entitlement");
+    const denial = await requireSettingsAccess(session.user.id);
+    if (denial) {
+      return lockedResponse();
     }
     // D8/D6: owner id and account email both come from the session.
     const outcome = await serializeOwnerExport(

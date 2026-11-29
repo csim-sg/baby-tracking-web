@@ -40,6 +40,19 @@ export const Route = createFileRoute("/app")({
         search: { token: undefined, status: "pending", email: gate.email },
       });
     }
+    if (gate.kind === "locked") {
+      // Locked/non-paying (issue #29; FR-11/FR-27/FR-33; OD-01): no data
+      // surface — not even a read-only one. The session row has already
+      // been revoked server-side at the transition; the redirect to
+      // /sign-in is the refusal path (sign-in itself refuses a locked
+      // account — there is deliberately NO locked-user login exception).
+      // Care server functions deny the same account directly, so a stale
+      // session cannot read, write, export or print (AC-10).
+      throw redirect({
+        to: "/sign-in",
+        search: { return: location.pathname },
+      });
+    }
     return {
       session: gate.session,
       verificationRequired: gate.verificationRequired,

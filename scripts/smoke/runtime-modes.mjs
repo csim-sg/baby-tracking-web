@@ -13,17 +13,22 @@
 //   cloud-launch-disabled      DEPLOYMENT_MODE=cloud               (CLOUD_APP_ENABLED defaults false)
 //   cloud-enabled-unready      DEPLOYMENT_MODE=cloud CLOUD_APP_ENABLED=true          (no digital vars)
 //   cloud-enabled-unready-vars DEPLOYMENT_MODE=cloud CLOUD_APP_ENABLED=true + all digital vars (DB check registered; the placeholder DATABASE_URL fails it)
+//   cloud-enabled-ready-db     DEPLOYMENT_MODE=cloud CLOUD_APP_ENABLED=true + ALL cloud vars incl. Stripe (test-mode placeholder keys) + migrated DB → /readyz 200 with every check ok; webhook answers unsigned POSTs 400
 //   selfhost-unready           DEPLOYMENT_MODE=selfhost            (no vars)
 //   selfhost-unready-vars      DEPLOYMENT_MODE=selfhost + vars     (DB check registered; the placeholder DATABASE_URL fails it)
 //
 // Issue #24 updates: database+auth+smtp are registered and evaluated at
-// server start (per-scenario `checks` expectations assert auth/smtp
-// evaluated and stripe still UNINITIALIZED — #29 owns it, so a
-// launch-enabled cloud keeps /readyz at 503 naming stripe: never claim
-// cloud readiness 200); /app and the auth pages are real SSR routes with an
+// server start (per-scenario `checks` expectations assert every catalog
+// entry of the mode is evaluated). Issue #29 update: the cloud-only
+// `stripe` check is REGISTERED too (config-derived — variable presence
+// plus offline client construction, never a network probe), so a
+// launch-enabled cloud reaches /readyz 200 ONLY when every check is ok,
+// and the real signed webhook endpoint answers unsigned POSTs with the
+// permanent 400; /app and the auth pages are real SSR routes with an
 // equivalent fail-closed gate INSIDE the route/server-function boundary,
 // with $.tsx splats covering unknown subpaths — every digital path must
-// still answer gate JSON, never the SSR catch-all 200 text/html.
+// still answer gate JSON when not ready, never the SSR catch-all
+// 200 text/html.
 //
 // Every check asserts HTTP status AND content-type AND a body marker — the
 // SSR catch-all returns 200 text/html for unmatched paths, so a status-only
@@ -59,7 +64,7 @@ const SCENARIOS = {
     digital: 404,
     webhook: 404,
     // Launch-disabled cloud: /readyz reports 200 with NO checks evaluated
-    // (unchanged #22 behavior; stripe is #29).
+    // (unchanged #22 behavior; no digital surface to make ready).
     checks: "none",
   },
   "cloud-enabled-unready": {
@@ -67,7 +72,8 @@ const SCENARIOS = {
     readyz: { status: 503, problemVariable: "DATABASE_URL", ready: false },
     digital: 503,
     webhook: 503,
-    // #24: auth+smtp are registered and evaluated; stripe stays #29.
+    // #24/#29: auth, smtp and stripe are all registered and evaluated;
+    // the failed database check keeps /readyz at 503 even with stripe ok.
     checks: "auth-smtp-stripe",
   },
   "cloud-enabled-unready-vars": {
@@ -116,24 +122,28 @@ const SCENARIOS = {
     webhook: 404,
     checks: "auth-only",
   },
-  // Cloud launch-enabled with a real database: database/auth/smtp all ok but
-  // stripe is still UNINITIALIZED (#29), so /readyz MUST stay 503 naming
-  // stripe — cloud readiness 200 must not be claimed by #24.
+  // Issue #29 revised matrix: cloud launch-enabled with a real database and
+  // ALL cloud variables set → database/auth/smtp/stripe all ok → /readyz is
+  // 200 (readiness requires every catalog entry ok). Digital routes serve:
+  // auth pages 200 HTML without GTM, /app redirects unauthenticated
+  // requests to /sign-in, and the REAL webhook endpoint answers an
+  // unsigned POST with the permanent 400 (invalid signature) — never a
+  // gate JSON and never the SSR catch-all.
   "cloud-enabled-ready-db": {
     gtmOnRoot: true,
     readyz: {
-      status: 503,
+      status: 200,
       problemVariable: null,
-      ready: false,
-      checkStatus: { name: "stripe", status: "uninitialized" },
+      ready: true,
+      checkStatus: { name: "stripe", status: "ok" },
       alsoOk: [
         { name: "database", status: "ok" },
         { name: "auth", status: "ok" },
         { name: "smtp", status: "ok" },
       ],
     },
-    digital: 503,
-    webhook: 503,
+    digital: "ready-html",
+    webhook: 400,
     checks: "auth-smtp-stripe",
   },
 };
@@ -152,9 +162,11 @@ const MODE_BY_SCENARIO = {
 
 /**
  * Expected evaluated checks per scenario (issue #24 readiness matrix):
- * - "auth-smtp-stripe": auth+smtp evaluated, stripe UNINITIALIZED (#29) —
- *   cloud launch-enabled /readyz stays 503 naming stripe; never claim 200;
- * - "auth-only": self-host has no smtp/stripe catalog entries;
+ * - "auth-smtp-stripe": auth+smtp+stripe evaluated (all registered at
+ *   server start since #29) — cloud /readyz is 200 ONLY when every check
+ *   is ok;
+ * - "auth-only": self-host has no smtp/stripe catalog entries (and never
+ *   reads Stripe);
  * - "none": no checks evaluated (unknown/missing mode, launch-disabled).
  */
 function assertChecks(parsed, assert) {
@@ -187,9 +199,11 @@ function assertChecks(parsed, assert) {
       byName.smtp?.status === (smtpPresent ? "ok" : "fail"),
       `smtp check must ${smtpPresent ? "pass (settings present)" : "fail (settings missing)"}; got ${JSON.stringify(byName.smtp)}`,
     );
+    // #29: the stripe check is REGISTERED (config-derived, no network
+    // probe) — evaluated ok|fail, never uninitialized.
     assert(
-      byName.stripe?.status === "uninitialized",
-      `stripe must stay uninitialized until #29; got ${JSON.stringify(byName.stripe)}`,
+      byName.stripe?.status === "ok" || byName.stripe?.status === "fail",
+      `stripe check must be evaluated since #29; got ${JSON.stringify(byName.stripe)}`,
     );
   } else if (expectation === "auth-only") {
     assert(
@@ -436,13 +450,24 @@ async function runRouteChecks() {
       const parsed = expectJsonWithStatus(404)(ctx, assert);
       if (parsed) assert(parsed.error === "not_found", `error ${parsed.error}`);
     });
-    const webhookGate = await checkRoute("POST webhook selfhost", "/api/stripe/webhook", {
+    // /api/stripe/webhook on a READY surface: the real #29 handler owns
+    // the response. In self-host it is 404 not_found (FR-26: billing is
+    // never served in self-host); in launch-enabled cloud an unsigned
+    // POST reaches signature verification and gets the permanent 400
+    // (invalid_signature) — never a gate JSON, never the catch-all.
+    const readyWebhookStatus = scenario === "cloud-enabled-ready-db" ? 400 : 404;
+    const webhookGate = await checkRoute("POST webhook ready", "/api/stripe/webhook", {
       method: "POST",
       body: "{}",
       headers: { "content-type": "application/json" },
     }, (ctx, assert) => {
-      const parsed = expectJsonWithStatus(404)(ctx, assert);
-      if (parsed) assert(parsed.error === "not_found", `error ${parsed.error}`);
+      const parsed = expectJsonWithStatus(readyWebhookStatus)(ctx, assert);
+      if (!parsed) return;
+      if (readyWebhookStatus === 404) {
+        assert(parsed.error === "not_found", `error ${parsed.error}`);
+      } else {
+        assert(parsed.error === "invalid_signature", `error ${parsed.error}`);
+      }
     });
     // /api/auth/* is ALWAYS gated (no real endpoint exists on this stack —
     // T1 F4; auth runs through server functions), ready or not.

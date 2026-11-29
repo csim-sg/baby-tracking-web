@@ -236,6 +236,12 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     expect(col("care_entry", "note")?.data_type).toBe("character varying");
     // subscription / stripe_event
     expect(col("subscription", "user_id")?.data_type).toBe("text");
+    // #29: the durable access-end timestamp (ADR-002 §6) — nullable
+    // timestamptz, additive migration 0004, no new table.
+    expect(col("subscription", "access_end_at")?.data_type).toBe(
+      "timestamp with time zone",
+    );
+    expect(col("subscription", "access_end_at")?.is_nullable).toBe("YES");
     expect(col("stripe_event", "id")?.data_type).toBe("text");
     expect(col("stripe_event", "processed_at")?.is_nullable).toBe("YES");
   });

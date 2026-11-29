@@ -31,11 +31,13 @@
 import { defineEventHandler } from "nitro/h3";
 
 // Side-effect imports: register the `database` (#23), `auth` and `smtp`
-// (#24) checks at server start so the gate's readiness evaluation includes
-// live dependency state (idempotent by name+modes on the process-wide
-// registry; registered by every server-start handler graph).
+// (#24) and `stripe` (#29) checks at server start so the gate's readiness
+// evaluation includes live dependency state (idempotent by name+modes on
+// the process-wide registry; registered by every server-start handler
+// graph).
 import "../db/register-database-check";
 import "../auth/register-checks";
+import "../billing/register-checks";
 
 import { getAuthInstance } from "../auth/instance";
 import { emailVerificationRequired } from "../auth/mailer";
@@ -120,6 +122,19 @@ function isExportPath(pathname: string): boolean {
   return pathname === "/app/settings/export";
 }
 
+/**
+ * The bounded #29 webhook matcher: the EXACT path `/api/stripe/webhook`
+ * only. The path has NO session and NO origin guard (Stripe is the
+ * caller); it is admitted when the digital surface is ready and the mode
+ * is cloud, and it fails closed like every digital path otherwise (404 in
+ * self-host/unknown modes, 503 when cloud dependencies are down, 404 when
+ * launch-disabled). The real handler re-checks readiness and the mode
+ * itself (defense in depth).
+ */
+function isWebhookPath(pathname: string): boolean {
+  return pathname === "/api/stripe/webhook";
+}
+
 /** Unknown subpaths under these prefixes stay inside the digital gate. */
 const DIGITAL_PREFIXES = [
   "/app/",
@@ -136,11 +151,15 @@ function isDigitalPath(pathname: string): boolean {
     isTemplatePath(pathname) ||
     isLogPath(pathname) ||
     isExportPath(pathname) ||
+    isWebhookPath(pathname) ||
     DIGITAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
 
 function surfaceForPath(pathname: string): DigitalSurface {
+  if (pathname === "/api/stripe/webhook") {
+    return "webhook";
+  }
   if (pathname === "/app" || pathname.startsWith("/app/")) {
     return "app";
   }
@@ -184,13 +203,16 @@ export default defineEventHandler(async (event) => {
 
   // Ready: unknown subpaths never reach the renderer's catch-all. The
   // bounded template (#25), log (#26), filled-print (#27) and export (#28)
-  // routes are admitted exactly.
+  // routes are admitted exactly, plus the #29 webhook endpoint (no
+  // session — Stripe is the caller; its handler owns signature
+  // verification and the mode check).
   if (
     !DIGITAL_EXACT_PATHS.has(pathname) &&
     !isTemplatePath(pathname) &&
     !isLogPath(pathname) &&
     !isLogPrintPath(pathname) &&
-    !isExportPath(pathname)
+    !isExportPath(pathname) &&
+    !isWebhookPath(pathname)
   ) {
     return new Response(
       JSON.stringify({ error: "not_found", detail: "Page not found" }),
@@ -232,7 +254,9 @@ export default defineEventHandler(async (event) => {
   }
 
   // Ready exact page: fall through. Exact document pages render; the #28
-  // export path continues to its registered nitro handler (vite.config.ts),
-  // which re-checks readiness and the session.
+  // export path and the #29 webhook path continue to their registered
+  // nitro handlers (vite.config.ts), which re-check readiness (and, for
+  // the export handler, the session; for the webhook, the mode and the
+  // signature).
   return undefined;
 });

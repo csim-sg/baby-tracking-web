@@ -144,10 +144,27 @@ import it. The check:
   data.
 
 Since issue #24 the `auth` (both modes) and `smtp` (cloud, config-derived)
-checks are registered here too; `stripe` stays unregistered until #29, so a
-launch-enabled cloud still reports 503 naming `stripe: uninitialized` while
-a self-host instance with a valid configuration and migrated schema reaches
-200 with `database` and `auth` ok.
+checks are registered here too; since issue #29 the `stripe` check
+(cloud-only, config-derived — variable presence plus offline client
+construction, never a network probe) is registered as well, so a
+launch-enabled cloud reaches 200 only when every catalog entry is ok,
+while a self-host instance (whose catalog has no `stripe` entry and which
+never reads Stripe) reaches 200 with `database` and `auth` ok.
+
+## Migration 0004 — subscription access-end timestamp (issue #29)
+
+`0004_subscription_access_end.sql` adds one ADDITIVE column to the
+existing `subscription` mirror table — `access_end_at timestamptz` — the
+durable timestamp at which subscription access ended (ADR-002 §6). It is
+set ONCE per transition to locked/non-paying (guarded
+`WHERE access_end_at IS NULL`, together with server-side revocation of
+the user's session rows) and cleared when the mirror returns to an
+access-granting state. The two-month locked/non-paying retention window
+is computed from it by the deletion/retention slice (#31); a set value is
+NOT a read-only state (FR-33: locked means no sign-in and no data
+access). No new table is created — the schema keeps the ten-table SPEC
+set plus the disclosed `rate_limit` counter and the marketing consent
+tables (`0003_marketing_consent.sql`, issue #53).
 
 ## Packaging note (issue #37)
 

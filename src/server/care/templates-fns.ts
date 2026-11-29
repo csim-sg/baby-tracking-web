@@ -14,6 +14,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { guardMutation, throwUnlessSurfaceReady } from "../auth/guard";
+import { requireCareAccess } from "../billing/entitlement";
 import { getAuthInstance } from "../auth/instance";
 import {
   createTemplate,
@@ -62,6 +63,10 @@ export const listTemplatesFn = createServerFn({ method: "GET" }).handler(
     if (!userId) {
       return unauthenticatedError();
     }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
+    }
     return listTemplates(userId);
   },
 );
@@ -74,6 +79,10 @@ export const getTemplateFn = createServerFn({ method: "GET" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     if (!isTemplateId(data.id)) {
       return notFoundError();
@@ -90,6 +99,10 @@ export const createTemplateFn = createServerFn({ method: "POST" })
     if (!userId) {
       return unauthenticatedError();
     }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
+    }
     return createTemplate(userId, data.name, data.config);
   });
 
@@ -103,6 +116,10 @@ export const updateTemplateFn = createServerFn({ method: "POST" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     if (!isTemplateId(data.id)) {
       return notFoundError();
@@ -118,6 +135,10 @@ export const deleteTemplateFn = createServerFn({ method: "POST" })
     const userId = await currentUserId();
     if (!userId) {
       return unauthenticatedError();
+    }
+    const denial = await requireCareAccess(userId);
+    if (denial) {
+      return denial;
     }
     if (!isTemplateId(data.id)) {
       return notFoundError();

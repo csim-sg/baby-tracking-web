@@ -1,0 +1,58 @@
+{
+  "record": "TR-02 300-entry filled-print leg — recorded run of the committed harness scripts/e2e/log-print.mjs (issue #67 rework; EA-7)",
+  "harness": "scripts/e2e/log-print.mjs",
+  "harnessProvenance": "merged to main by PR #50 (issue #27, squash 64f73e9f39c251ab0290a2ebc4a5ca4e35f5172c); present unchanged in this tree (git diff 18c79e3 -- scripts/e2e/log-print.mjs is empty)",
+  "measuredSourceCommit": "18c79e39e827119de906d2cd5400209cc39cd2b0",
+  "measuredSourceNote": "the harness ran against the production build of this exact source tree (HEAD at run time); the evidence commit that records this file is a child of that commit and changes only scripts/bench/** result metadata, never src/**",
+  "recordedAt": "2026-11-29T10:17:35.433Z",
+  "command": "BASE_URL=http://127.0.0.1:4795 DATABASE_URL=<redacted disposable PG16> ARTIFACT_DIR=/tmp/opencode/p67-rework PARITY_CHROME_EXECUTABLE=/usr/bin/google-chrome node scripts/e2e/log-print.mjs",
+  "exitCode": 0,
+  "checks": {
+    "passed": 88,
+    "failed": 0
+  },
+  "environment": {
+    "node": "v22.23.3",
+    "npm": "10.9.9",
+    "platform": "linux-x64",
+    "browser": "Google Chrome 158.0.8127.36",
+    "pdfTooling": "",
+    "database": {
+      "version": "PostgreSQL 16.13",
+      "url": "postgres://127.0.0.1:55437/bench_rework (credentials redacted; fresh disposable DB migrated from empty for this rework run)"
+    },
+    "topology": "one app instance (production Nitro build of the measured commit, self-host mode) and one PostgreSQL 16 container on the SAME host, loopback; no tunnel"
+  },
+  "renderBudgetMs": 2000,
+  "measured": {
+    "small": {
+      "pages": 2,
+      "pdfPages": 2
+    },
+    "bulk": {
+      "entries": 300,
+      "pages": 10,
+      "pdfPages": 10,
+      "responseMs": 24.9,
+      "loadMs": 81.3,
+      "printLayoutMs": 49
+    },
+    "dense": {
+      "entries": 300,
+      "pages": 10,
+      "pdfPages": 10,
+      "responseMs": 26.6,
+      "printLayoutMs": 35,
+      "rasterDpi": 300,
+      "rasterMarks": 300
+    },
+    "tier": {
+      "entries": 14,
+      "pages": 2,
+      "pdfPages": 2
+    }
+  },
+  "budgetPass": true,
+  "artifactsNote": "full run log, generated PDFs, 300 dpi raster crops and screenshots are session-local under /tmp/opencode/p67-rework/ and are intentionally not committed (no child data, no secrets; fixture entries only)",
+  "originalHarnessAcceptance": "harness gates originally accepted for issue #27: https://github.com/csim-sg/baby-tracking-web/issues/27#issuecomment-7246665723"
+}

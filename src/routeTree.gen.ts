@@ -12,6 +12,10 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SplatRouteImport } from './routes/$'
 import { Route as AppRouteRouteImport } from './routes/app/route'
+import { Route as PricingRouteImport } from './routes/pricing'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SupportRouteImport } from './routes/support'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as ForgotPasswordIndexRouteImport } from './routes/forgot-password/index'
@@ -39,6 +43,26 @@ const SplatRoute = SplatRouteImport.update({
 const AppRouteRoute = AppRouteRouteImport.update({
   id: '/app',
   path: '/app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PricingRoute = PricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupportRoute = SupportRouteImport.update({
+  id: '/support',
+  path: '/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -111,6 +135,10 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AppRouteRouteWithChildren
   '/$': typeof SplatRoute
+  '/pricing': typeof PricingRoute
+  '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
+  '/terms': typeof TermsRoute
   '/app/settings': typeof AppSettingsRoute
   '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app/': typeof AppIndexRoute
@@ -128,6 +156,10 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
+  '/pricing': typeof PricingRoute
+  '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
+  '/terms': typeof TermsRoute
   '/app/settings': typeof AppSettingsRoute
   '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app': typeof AppIndexRoute
@@ -147,6 +179,10 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/app': typeof AppRouteRouteWithChildren
   '/$': typeof SplatRoute
+  '/pricing': typeof PricingRoute
+  '/privacy': typeof PrivacyRoute
+  '/support': typeof SupportRoute
+  '/terms': typeof TermsRoute
   '/app/settings': typeof AppSettingsRoute
   '/marketing/withdraw': typeof MarketingWithdrawRoute
   '/app/': typeof AppIndexRoute
@@ -167,6 +203,10 @@ export interface FileRouteTypes {
     | '/'
     | '/app'
     | '/$'
+    | '/pricing'
+    | '/privacy'
+    | '/support'
+    | '/terms'
     | '/app/settings'
     | '/marketing/withdraw'
     | '/app/'
@@ -184,6 +224,10 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/$'
+    | '/pricing'
+    | '/privacy'
+    | '/support'
+    | '/terms'
     | '/app/settings'
     | '/marketing/withdraw'
     | '/app'
@@ -202,6 +246,10 @@ export interface FileRouteTypes {
     | '/'
     | '/app'
     | '/$'
+    | '/pricing'
+    | '/privacy'
+    | '/support'
+    | '/terms'
     | '/app/settings'
     | '/marketing/withdraw'
     | '/app/'
@@ -221,6 +269,10 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRouteRoute: typeof AppRouteRouteWithChildren
   SplatRoute: typeof SplatRoute
+  PricingRoute: typeof PricingRoute
+  PrivacyRoute: typeof PrivacyRoute
+  SupportRoute: typeof SupportRoute
+  TermsRoute: typeof TermsRoute
   MarketingWithdrawRoute: typeof MarketingWithdrawRoute
   ForgotPasswordIndexRoute: typeof ForgotPasswordIndexRoute
   ResetPasswordIndexRoute: typeof ResetPasswordIndexRoute
@@ -250,6 +302,34 @@ declare module '@tanstack/react-router' {
       path: '/app'
       fullPath: '/app'
       preLoaderRoute: typeof AppRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pricing': {
+      id: '/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PricingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/support': {
+      id: '/support'
+      path: '/support'
+      fullPath: '/support'
+      preLoaderRoute: typeof SupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app/': {
@@ -374,6 +454,10 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRouteRoute: AppRouteRouteWithChildren,
   SplatRoute: SplatRoute,
+  PricingRoute: PricingRoute,
+  PrivacyRoute: PrivacyRoute,
+  SupportRoute: SupportRoute,
+  TermsRoute: TermsRoute,
   MarketingWithdrawRoute: MarketingWithdrawRoute,
   ForgotPasswordIndexRoute: ForgotPasswordIndexRoute,
   ResetPasswordIndexRoute: ResetPasswordIndexRoute,

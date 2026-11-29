@@ -19,8 +19,10 @@
 // Phase OFF covers: the signed-in settings page exposing NO marketing
 // section (browser, self-host — no verification mode); the inert GET
 // /marketing/withdraw (no form, no store access, no GTM); the POST
-// returning the uniform outcome without writing any row; refusal not
-// blocking `/` or `/app`.
+// returning the uniform outcome without writing any row; a REAL chunked
+// oversized upload (raw framing, no Content-Length) staying bounded and
+// answered with the uniform page (reviewer loop 1 P2 follow-up); refusal
+// not blocking `/` or `/app`.
 //
 // Phase ON covers: the GET confirmation page rendering the confirm form for
 // a valid token and a generic notice otherwise; NO GTM on the withdrawal
@@ -29,7 +31,9 @@
 // the POST applying a real withdrawal end-to-end (token minted by the
 // script with the same scheme as src/server/marketing/tokens.ts), replay
 // staying uniform, no-store/no-referrer headers; cross-origin POST
-// rejected; /app still refusing (503, pre-existing cloud gate) while `/`
+// rejected; a REAL chunked oversized upload carrying a VALID token staying
+// bounded, answered uniformly, and applying nothing (reviewer loop 1 P2
+// follow-up); /app still refusing (503, pre-existing cloud gate) while `/`
 // stays 200 — refusal of the inactive surface never blocks the free
 // product.
 //
@@ -39,6 +43,7 @@
 // (tests/integration/marketing.test.ts) driving the real functions.
 import { parseArgs } from "node:util";
 import { mkdirSync } from "node:fs";
+import net from "node:net";
 import { createHmac, hkdfSync, randomUUID } from "node:crypto";
 
 const { values } = parseArgs({
@@ -92,6 +97,63 @@ async function fetchPage(path, init) {
   });
   const body = await response.text();
   return { response, body };
+}
+
+/**
+ * Raw-socket POST with REAL chunked transfer framing (no Content-Length).
+ * Reviewer loop 1 P2 follow-up: the only way to prove the server bounds an
+ * actually-chunked oversized upload through the production nitro runtime —
+ * fetch() would set Content-Length itself. Sends `totalBytes` in
+ * `chunkSize` framed chunks, then awaits the full response
+ * (`connection: close`).
+ */
+function postChunked({ path, headers, bodyBuffer, chunkSize }) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(path, baseUrl);
+    const port = Number(url.port || 80);
+    const socket = net.connect(port, url.hostname, () => {
+      const extraHeaders = Object.entries(headers)
+        .map(([key, value]) => `${key}: ${value}\r\n`)
+        .join("");
+      socket.write(
+        `POST ${url.pathname} HTTP/1.1\r\n` +
+          `Host: ${url.host}\r\n` +
+          `Transfer-Encoding: chunked\r\n` +
+          `Connection: close\r\n` +
+          extraHeaders +
+          `\r\n`,
+      );
+      let offset = 0;
+      const writeNext = () => {
+        if (socket.destroyed) {
+          return;
+        }
+        if (offset >= bodyBuffer.length) {
+          socket.write("0\r\n\r\n");
+          return;
+        }
+        const size = Math.min(chunkSize, bodyBuffer.length - offset);
+        socket.write(`${size.toString(16)}\r\n`);
+        socket.write(bodyBuffer.subarray(offset, offset + size));
+        socket.write("\r\n");
+        offset += size;
+        setImmediate(writeNext);
+      };
+      writeNext();
+    });
+    const raw = [];
+    socket.on("data", (data) => raw.push(data));
+    socket.on("end", () => resolve(Buffer.concat(raw).toString("utf8")));
+    socket.on("error", (error) => reject(error));
+    socket.setTimeout(20000, () => {
+      socket.destroy();
+      reject(new Error("chunked POST probe timed out"));
+    });
+  });
+}
+
+function statusOf(rawResponse) {
+  return Number(rawResponse.split("\r\n")[0]?.split(" ")[1]);
 }
 
 // -- token minting (mirrors src/server/marketing/tokens.ts; test fixture) --
@@ -214,6 +276,31 @@ async function phaseOff() {
       "POST while disabled writes NO consent row (count unchanged)",
       after.rows[0]?.n === before.rows[0]?.n,
       `before=${before.rows[0]?.n} after=${after.rows[0]?.n}`,
+    );
+
+    // Reviewer loop 1 P2 follow-up: a REAL chunked oversized upload (raw
+    // framing, no Content-Length) must stay bounded and answered with the
+    // uniform page, writing no row.
+    const chunkedOff = await postChunked({
+      path: "/marketing/withdraw",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: APP_ORIGIN,
+      },
+      bodyBuffer: Buffer.alloc(512 * 1024, 0x61),
+      chunkSize: 8 * 1024,
+    });
+    check(
+      "chunked oversized POST (no Content-Length) answers the uniform 200 page",
+      statusOf(chunkedOff) === 200 && chunkedOff.includes("Request received"),
+    );
+    const afterChunked = await pool.query(
+      "SELECT count(*)::int AS n FROM marketing_consent_event",
+    );
+    check(
+      "chunked oversized POST writes NO consent row (count unchanged)",
+      afterChunked.rows[0]?.n === after.rows[0]?.n,
+      `after=${afterChunked.rows[0]?.n} expected=${after.rows[0]?.n}`,
     );
   } finally {
     await pool.end();
@@ -428,6 +515,38 @@ async function phaseOn() {
     check(
       "cross-origin POST is rejected (403), no mutation",
       cross.status === 403,
+    );
+
+    // Reviewer loop 1 P2 follow-up: REAL chunked oversized upload carrying
+    // a VALID token — the bound must reject before parsing, answer the
+    // uniform page, and record nothing.
+    const oversizeToken = mintWithdrawalToken(userId, "marketing_data");
+    const oversizePrefix = Buffer.from(`token=${oversizeToken.token}&pad=`);
+    const oversizeBody = Buffer.concat([
+      oversizePrefix,
+      Buffer.alloc(512 * 1024 - oversizePrefix.length, 0x61),
+    ]);
+    const chunkedOn = await postChunked({
+      path: "/marketing/withdraw",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: APP_ORIGIN,
+      },
+      bodyBuffer: oversizeBody,
+      chunkSize: 8 * 1024,
+    });
+    check(
+      "chunked oversized POST with a VALID token answers the uniform 200 page",
+      statusOf(chunkedOn) === 200 && chunkedOn.includes("Request received"),
+    );
+    const oversizeRows = await pool.query(
+      "SELECT count(*)::int AS n FROM marketing_consent_event WHERE token_jti = $1",
+      [oversizeToken.jti],
+    );
+    check(
+      "chunked oversized POST applies NOTHING (valid token never parsed)",
+      oversizeRows.rows[0]?.n === 0,
+      JSON.stringify(oversizeRows.rows),
     );
 
     // Refusal not blocking: `/` serves, `/app` gates as it does today.

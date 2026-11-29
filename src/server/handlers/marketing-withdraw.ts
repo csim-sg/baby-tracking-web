@@ -21,8 +21,15 @@
  *   response (see ./http-responses).
  * - Rate-limited per IP and per token with the existing PostgreSQL limiter
  *   (fail closed). No session, no account-existence leak.
+ * - TR-12 bounded body: the body is NEVER buffered wholesale. The nitro
+ *   event hands over the raw request stream and the core reads it with a
+ *   hard cumulative byte cap, cancelling the stream mid-read the moment the
+ *   cap is exceeded. The bound counts bytes actually received, so chunked,
+ *   absent or under-declared Content-Length bodies cannot bypass it (an
+ *   unauthenticated public POST cannot force oversized buffering/CPU).
  * - `MARKETING_ENABLED` absent/false → non-committal uniform no-op WITHOUT
- *   any store access (acceptance condition 2; inert before activation).
+ *   any store access OR body read (acceptance condition 2; inert before
+ *   activation).
  * - `/marketing/**` never loads GTM/analytics (condition 7): this handler
  *   imports no render-flag code, and the GET document's gtmEnabled is false
  *   by the route-aware root flag (regression-asserted by the E2E).
@@ -48,7 +55,57 @@ import {
 } from "../marketing/withdrawal";
 
 /** TR-12: request bodies are bounded (the form posts one token value). */
-const MAX_BODY_BYTES = 64 * 1024;
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * Reads a request body stream to text under a HARD cumulative byte cap
+ * (TR-12). The cap counts bytes actually received — never the client's
+ * Content-Length — so chunked, absent or mismatched lengths are bounded by
+ * construction. The accumulating buffer never exceeds `limit` bytes: an
+ * oversized chunk is dropped (not pushed) and the stream is cancelled so
+ * the transfer stops before further buffering. Oversize is reported as
+ * `{ ok: false }`; the caller answers with the uniform outcome page.
+ */
+export async function readBodyTextWithLimit(
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  if (!body) {
+    return { ok: true, text: "" };
+  }
+  const reader = body.getReader();
+  let received = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      received += value.byteLength;
+      if (received > limit) {
+        await reader.cancel();
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    // A truncated/aborted transfer can never be a valid form body: treat it
+    // like oversize — uniform, non-committal, no store access.
+    await reader.cancel().catch(() => undefined);
+    if (received > 0) {
+      return { ok: false };
+    }
+    throw error;
+  }
+  const merged = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
+}
 
 /**
  * Client IP for rate limiting — the same trust model as
@@ -68,37 +125,52 @@ export function clientIpFromHeaders(headers: Headers): string {
 
 /**
  * The request core, factored out of the nitro event so integration tests
- * drive the real statuses/headers/bodies in-process (the export-handler
- * precedent) and the handler wiring is proven by the built-server E2E.
+ * drive the real statuses/headers/body-bounding in-process (the
+ * export-handler precedent) and the handler wiring is proven by the
+ * built-server E2E. `body` is the RAW request stream — never a pre-read
+ * text — so the bounded read below happens only after the method, flag and
+ * origin gates, and is capped even when the client lies about its length.
  */
 export async function handleWithdrawalRequest(input: {
   method: string;
   headers: Headers;
   ip: string;
-  bodyText: string;
+  body: ReadableStream<Uint8Array> | null;
   env?: Record<string, string | undefined>;
 }): Promise<Response> {
   const env = input.env ?? process.env;
   if (input.method !== "POST") {
     return withdrawalMethodNotAllowedResponse();
   }
-  // Inert before activation: uniform no-op, no verification, no store.
+  // Inert before activation: uniform no-op, no verification, no store,
+  // no body read at all.
   if (!marketingEnabled(env)) {
     return withdrawalOutcomeResponse();
   }
   // Same-origin: browsers cannot forge Origin; cross-site POSTs are
-  // rejected with a non-revealing 403 (no account/token oracle either way).
+  // rejected with a non-revealing 403 (no account/token oracle either way)
+  // — and without reading a byte of the body.
   if (!originIsAllowed(requestOrigin(input.headers), input.headers, env)) {
     return withdrawalOriginRejectedResponse();
   }
+  // Cheap pre-read rejection when the DECLARED length already exceeds the
+  // bound (a well-behaved oversized client never uploads). This header is
+  // advisory only: the streaming cap in readBodyTextWithLimit is the actual
+  // control for chunked/absent/under-declared lengths.
   const contentLength = Number(input.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
     // Same uniform outcome as any invalid submission — no distinction.
     return withdrawalOutcomeResponse();
   }
+  const read = await readBodyTextWithLimit(input.body, MAX_BODY_BYTES);
+  if (!read.ok) {
+    // Oversized body: same uniform outcome as any invalid submission —
+    // no distinction, and nothing further is parsed or stored.
+    return withdrawalOutcomeResponse();
+  }
   let token = "";
   try {
-    token = new URLSearchParams(input.bodyText).get("token") ?? "";
+    token = new URLSearchParams(read.text).get("token") ?? "";
   } catch {
     return withdrawalOutcomeResponse();
   }
@@ -127,11 +199,13 @@ export async function handleWithdrawalRequest(input: {
 
 export default defineEventHandler(async (event) => {
   const method = event.req.method ?? "GET";
-  const bodyText = method === "POST" ? await event.req.text() : "";
+  // TR-12: hand over the RAW body stream — the core bounds what it reads
+  // (never `await event.req.text()` here, which would buffer an
+  // unauthenticated body wholesale before any check).
   return handleWithdrawalRequest({
     method,
     headers: event.req.headers,
     ip: clientIpFromHeaders(event.req.headers),
-    bodyText,
+    body: method === "POST" ? event.req.body : null,
   });
 });

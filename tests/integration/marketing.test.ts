@@ -7,7 +7,10 @@
 // latest-event authority with stale versions, the withdrawal application
 // (apply → replay → unknown account → expired/foreign tokens), CONCURRENT
 // duplicate withdrawals (exactly one insert wins, uniform outcomes), the
-// withdrawal rate-limit budgets, the flag-off inert path, and the FR-35
+// withdrawal rate-limit budgets, the flag-off inert path, the bounded
+// request-boundary body read (an under-limit chunked body accepted
+// end-to-end; an oversized chunked body rejected before parsing even with
+// a valid token), and the FR-35
 // export exclusion (consent/suppression rows exist but never appear in the
 // export document).
 import { randomUUID } from "node:crypto";
@@ -27,6 +30,7 @@ import {
   createWithdrawalToken,
   suppressionSubjectHash,
 } from "../../src/server/marketing/tokens";
+import { handleWithdrawalRequest } from "../../src/server/handlers/marketing-withdraw";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const describeDb = TEST_DATABASE_URL ? describe : describe.skip;
@@ -308,6 +312,120 @@ describeDb("marketing consent foundation (#53; ADR-003)", () => {
     expect(
       marketingEnabled({ DEPLOYMENT_MODE: "cloud", MARKETING_ENABLED: "true" }),
     ).toBe(true);
+  });
+
+  it("the request boundary accepts an UNDER-LIMIT chunked body end-to-end", async () => {
+    // Reviewer loop 1 P2 follow-up: the bounded-body fix must not reject
+    // legitimate small bodies. A real fetch-style Request gives a
+    // ReadableStream body with NO Content-Length (chunked-style upload);
+    // the whole flow runs through handleWithdrawalRequest exactly as the
+    // nitro event drives it.
+    const userId = await insertUser("boundary-accept");
+    const { token, jti } = createWithdrawalToken({
+      secret: SECRET,
+      userId,
+      purpose: "marketing_data",
+      nowSec: NOW,
+    });
+    const body = new Request("https://withdraw.test/post", {
+      method: "POST",
+      body: new URLSearchParams({ token }).toString(),
+    });
+    const response = await handleWithdrawalRequest({
+      method: "POST",
+      headers: new Headers({
+        "content-type": "application/x-www-form-urlencoded",
+        origin: "https://withdraw.test",
+      }),
+      ip: `198.51.200.${Math.floor(Math.random() * 200) + 10}`,
+      body: body.body,
+      env: {
+        DEPLOYMENT_MODE: "cloud",
+        MARKETING_ENABLED: "true",
+        APP_URL: "https://withdraw.test",
+        AUTH_SECRET: SECRET,
+      },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.text()).includes("Request received")).toBe(true);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    // The under-limit body was fully accepted: exactly one withdrawn event.
+    expect(
+      await query(
+        `SELECT id, action FROM marketing_consent_event WHERE token_jti = $1`,
+        [jti],
+      ),
+    ).toHaveLength(1);
+    expect(
+      await query(
+        `SELECT id FROM marketing_consent_event WHERE token_jti = $1 AND action = 'withdrawn'`,
+        [jti],
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("the request boundary rejects an OVERSIZED chunked body before parsing even with a valid token", async () => {
+    // The oversize request must answer the uniform page WITHOUT consuming
+    // the rest of the stream or writing any row — even though the carried
+    // token is perfectly valid.
+    const userId = await insertUser("boundary-oversize");
+    const { token, jti } = createWithdrawalToken({
+      secret: SECRET,
+      userId,
+      purpose: "marketing_data",
+      nowSec: NOW,
+    });
+    const prefix = new TextEncoder().encode(`token=${token}&pad=`);
+    const chunkCount = 40; // 40 × 8 KiB = 320 KiB ≫ 64 KiB cap
+    let chunkIndex = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (chunkIndex >= chunkCount) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(
+            chunkIndex === 0
+              ? prefix
+              : new TextEncoder().encode("a".repeat(8 * 1024)),
+          );
+          chunkIndex += 1;
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await handleWithdrawalRequest({
+      method: "POST",
+      headers: new Headers({
+        "content-type": "application/x-www-form-urlencoded",
+        origin: "https://withdraw.test",
+      }),
+      ip: `198.51.201.${Math.floor(Math.random() * 200) + 10}`,
+      body: stream,
+      env: {
+        DEPLOYMENT_MODE: "cloud",
+        MARKETING_ENABLED: "true",
+        APP_URL: "https://withdraw.test",
+        AUTH_SECRET: SECRET,
+      },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.text()).includes("Request received")).toBe(true);
+    // The transfer was aborted mid-stream (cancel before full consumption)
+    // and the valid token was never parsed or applied.
+    expect(cancelled).toBe(true);
+    expect(
+      await query(
+        `SELECT id FROM marketing_consent_event WHERE token_jti = $1`,
+        [jti],
+      ),
+    ).toHaveLength(0);
   });
 
   it("consent and suppression rows are absent from the FR-35 export", async () => {

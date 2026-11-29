@@ -30,13 +30,22 @@
  */
 
 import { eq, sql } from "drizzle-orm";
-import { getDb } from "../db/client";
+import { getDb, type Db } from "../db/client";
 import { subscriptions } from "../db/schema";
 import {
   mapMirrorAccess,
   type AccessKind,
   type MirrorAccessInput,
 } from "./access-mapping";
+
+/**
+ * A database executor: the shared pool-backed client or an open
+ * transaction. The webhook core owns ONE transaction per event and passes
+ * it in, so the event row and every mirror/session write commit — or roll
+ * back — together. Standalone callers omit the executor and each call runs
+ * in its own dedicated transaction.
+ */
+export type DbExecutor = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** A mirror row as the services see it (dates as JS Dates). */
 export type SubscriptionMirrorRow = {
@@ -177,187 +186,229 @@ export type ApplyOutcome =
   | { outcome: "unknown_customer" };
 
 /**
- * Applies one snapshot inside a single transaction: mirror upsert,
- * `payment_failed_at` episode bookkeeping, access-end set/clear, and — on
- * the locked transition — server-side revocation of every session row of
- * the user. Stripe remains authoritative; nothing here invents a state.
+ * Applies one snapshot: mirror upsert, `payment_failed_at` episode
+ * bookkeeping, access-end set/clear, and — on the locked transition —
+ * server-side revocation of every session row of the user. Stripe remains
+ * authoritative; nothing here invents a state.
+ *
+ * With `exec` the writes join the CALLER'S transaction (the webhook core's
+ * single boundary); without it the whole operation runs in one dedicated
+ * transaction.
  */
-export async function applySubscriptionSnapshot(
+export function applySubscriptionSnapshot(
+  snapshot: SubscriptionSnapshot,
+  opts: { now: Date; attachUserId: string | null },
+  exec?: DbExecutor,
+): Promise<ApplyOutcome> {
+  if (exec) {
+    return applySubscriptionSnapshotIn(exec, snapshot, opts);
+  }
+  return getDb().transaction((tx) =>
+    applySubscriptionSnapshotIn(tx, snapshot, opts),
+  );
+}
+
+async function applySubscriptionSnapshotIn(
+  exec: DbExecutor,
   snapshot: SubscriptionSnapshot,
   opts: { now: Date; attachUserId: string | null },
 ): Promise<ApplyOutcome> {
-  const db = getDb();
-  return db.transaction(async (tx) => {
-    const existingRows = await tx
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.stripeCustomerId, snapshot.customerId))
-      .limit(1);
-    const existing = existingRows[0] ? toMirrorRow(existingRows[0]) : null;
-    const decision = subscriptionUpsertDecision(
-      existing,
-      snapshot,
-      opts.attachUserId,
-    );
+  const existingRows = await exec
+    .select()
+    .from(subscriptions)
+    .where(eq(subscriptions.stripeCustomerId, snapshot.customerId))
+    .limit(1);
+  const existing = existingRows[0] ? toMirrorRow(existingRows[0]) : null;
+  const decision = subscriptionUpsertDecision(
+    existing,
+    snapshot,
+    opts.attachUserId,
+  );
 
-    if (decision.action === "unknown_customer") {
-      return { outcome: "unknown_customer" as const };
-    }
-    if (decision.action === "reject_duplicate") {
-      return {
-        outcome: "duplicate_subscription_rejected" as const,
-        userId: (existing as SubscriptionMirrorRow).userId,
-      };
-    }
+  if (decision.action === "unknown_customer") {
+    return { outcome: "unknown_customer" as const };
+  }
+  if (decision.action === "reject_duplicate") {
+    return {
+      outcome: "duplicate_subscription_rejected" as const,
+      userId: (existing as SubscriptionMirrorRow).userId,
+    };
+  }
 
-    if (decision.action === "insert") {
-      const next: MirrorAccessInput = {
-        status: snapshot.status,
-        currentPeriodEnd: snapshot.currentPeriodEnd,
-        paymentFailedAt: snapshot.status === "past_due" ? opts.now : null,
-        updatedAt: opts.now,
-      };
-      const accessKind = mapMirrorAccess(next, opts.now);
-      const inserted = await tx
-        .insert(subscriptions)
-        .values({
-          userId: decision.userId,
-          stripeCustomerId: snapshot.customerId,
-          stripeSubscriptionId: snapshot.subscriptionId,
-          priceId: snapshot.priceId ?? "",
-          status: snapshot.status,
-          currentPeriodEnd: snapshot.currentPeriodEnd,
-          cancelAtPeriodEnd: snapshot.cancelAtPeriodEnd,
-          paymentFailedAt: next.paymentFailedAt,
-          accessEndAt: accessKind === "locked" ? opts.now : null,
-          updatedAt: opts.now,
-        })
-        .returning({ userId: subscriptions.userId });
-      if (accessKind === "locked") {
-        await tx.execute(
-          sql`DELETE FROM "session" WHERE "userId" = ${decision.userId}`,
-        );
-      }
-      return {
-        outcome: "applied" as const,
-        userId: inserted[0]?.userId ?? decision.userId,
-        accessKind,
-      };
-    }
-
-    // update
-    const row = existing as SubscriptionMirrorRow;
-    const enteringPastDue =
-      snapshot.status === "past_due" && row.status !== "past_due";
-    const recovered =
-      (snapshot.status === "active" || snapshot.status === "trialing") &&
-      row.status !== "active" &&
-      row.status !== "trialing";
-    // First-failure-of-the-episode semantics (FR-33): entering past_due
-    // keeps an already-recorded failure timestamp (invoice.payment_failed
-    // may have recorded it first) and records one only when absent; a
-    // recovery clears it so the NEXT failure starts a fresh grace.
-    const paymentFailedAt = enteringPastDue
-      ? (row.paymentFailedAt ?? opts.now)
-      : recovered
-        ? null
-        : row.paymentFailedAt;
-    const updated: MirrorAccessInput = {
+  if (decision.action === "insert") {
+    const next: MirrorAccessInput = {
       status: snapshot.status,
       currentPeriodEnd: snapshot.currentPeriodEnd,
-      paymentFailedAt,
+      paymentFailedAt: snapshot.status === "past_due" ? opts.now : null,
       updatedAt: opts.now,
     };
-    const accessKind = mapMirrorAccess(updated, opts.now);
-    const accessEndAt =
-      accessKind === "locked" ? (row.accessEndAt ?? opts.now) : null;
-    await tx
-      .update(subscriptions)
-      .set({
+    const accessKind = mapMirrorAccess(next, opts.now);
+    const inserted = await exec
+      .insert(subscriptions)
+      .values({
+        userId: decision.userId,
+        stripeCustomerId: snapshot.customerId,
         stripeSubscriptionId: snapshot.subscriptionId,
-        priceId: snapshot.priceId ?? row.priceId,
+        priceId: snapshot.priceId ?? "",
         status: snapshot.status,
         currentPeriodEnd: snapshot.currentPeriodEnd,
         cancelAtPeriodEnd: snapshot.cancelAtPeriodEnd,
-        paymentFailedAt,
-        accessEndAt,
+        paymentFailedAt: next.paymentFailedAt,
+        accessEndAt: accessKind === "locked" ? opts.now : null,
         updatedAt: opts.now,
       })
-      .where(eq(subscriptions.userId, row.userId));
-    if (accessKind === "locked" && row.accessEndAt === null) {
-      // The transition to locked: durable timestamp + server-side session
-      // revocation in the SAME transaction (FR-11/FR-25/FR-27).
-      await tx.execute(
-        sql`DELETE FROM "session" WHERE "userId" = ${row.userId}`,
+      .returning({ userId: subscriptions.userId });
+    if (accessKind === "locked") {
+      await exec.execute(
+        sql`DELETE FROM "session" WHERE "userId" = ${decision.userId}`,
       );
     }
-    return { outcome: "applied" as const, userId: row.userId, accessKind };
-  });
+    return {
+      outcome: "applied" as const,
+      userId: inserted[0]?.userId ?? decision.userId,
+      accessKind,
+    };
+  }
+
+  // update
+  const row = existing as SubscriptionMirrorRow;
+  const enteringPastDue =
+    snapshot.status === "past_due" && row.status !== "past_due";
+  const recovered =
+    (snapshot.status === "active" || snapshot.status === "trialing") &&
+    row.status !== "active" &&
+    row.status !== "trialing";
+  // First-failure-of-the-episode semantics (FR-33): entering past_due
+  // keeps an already-recorded failure timestamp (invoice.payment_failed
+  // may have recorded it first) and records one only when absent; a
+  // recovery clears it so the NEXT failure starts a fresh grace.
+  const paymentFailedAt = enteringPastDue
+    ? (row.paymentFailedAt ?? opts.now)
+    : recovered
+      ? null
+      : row.paymentFailedAt;
+  const updated: MirrorAccessInput = {
+    status: snapshot.status,
+    currentPeriodEnd: snapshot.currentPeriodEnd,
+    paymentFailedAt,
+    updatedAt: opts.now,
+  };
+  const accessKind = mapMirrorAccess(updated, opts.now);
+  const accessEndAt =
+    accessKind === "locked" ? (row.accessEndAt ?? opts.now) : null;
+  await exec
+    .update(subscriptions)
+    .set({
+      stripeSubscriptionId: snapshot.subscriptionId,
+      priceId: snapshot.priceId ?? row.priceId,
+      status: snapshot.status,
+      currentPeriodEnd: snapshot.currentPeriodEnd,
+      cancelAtPeriodEnd: snapshot.cancelAtPeriodEnd,
+      paymentFailedAt,
+      accessEndAt,
+      updatedAt: opts.now,
+    })
+    .where(eq(subscriptions.userId, row.userId));
+  if (accessKind === "locked" && row.accessEndAt === null) {
+    // The transition to locked: durable timestamp + server-side session
+    // revocation in the SAME transaction (FR-11/FR-25/FR-27).
+    await exec.execute(
+      sql`DELETE FROM "session" WHERE "userId" = ${row.userId}`,
+    );
+  }
+  return { outcome: "applied" as const, userId: row.userId, accessKind };
 }
 
 /**
  * Sets `payment_failed_at` for the subscription's mirror when it is not
  * already recorded (the FIRST failed renewal of the current episode,
  * FR-33). Unmatched subscription ids are recorded, never invented.
+ * With `exec` the write joins the caller's transaction; without it the
+ * operation runs in one dedicated transaction.
  */
-export async function markPaymentFailed(
+export function markPaymentFailed(
+  subscriptionId: string,
+  now: Date,
+  exec?: DbExecutor,
+): Promise<{ outcome: "recorded" | "unknown_subscription" }> {
+  if (exec) {
+    return markPaymentFailedIn(exec, subscriptionId, now);
+  }
+  return getDb().transaction((tx) =>
+    markPaymentFailedIn(tx, subscriptionId, now),
+  );
+}
+
+async function markPaymentFailedIn(
+  exec: DbExecutor,
   subscriptionId: string,
   now: Date,
 ): Promise<{ outcome: "recorded" | "unknown_subscription" }> {
-  const db = getDb();
-  return db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
-      .limit(1);
-    const row = rows[0];
-    if (!row) {
-      return { outcome: "unknown_subscription" as const };
-    }
-    await tx
-      .update(subscriptions)
-      .set({
-        paymentFailedAt: row.paymentFailedAt ?? now,
-        updatedAt: now,
-      })
-      .where(eq(subscriptions.userId, row.userId));
-    return { outcome: "recorded" as const };
-  });
+  const rows = await exec
+    .select()
+    .from(subscriptions)
+    .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) {
+    return { outcome: "unknown_subscription" as const };
+  }
+  await exec
+    .update(subscriptions)
+    .set({
+      paymentFailedAt: row.paymentFailedAt ?? now,
+      updatedAt: now,
+    })
+    .where(eq(subscriptions.userId, row.userId));
+  return { outcome: "recorded" as const };
 }
 
 /**
  * Applies `invoice.paid`: clears the failed-renewal timestamp and, when
  * the invoice line carries a period end, refreshes the paid period
  * (item-level period data on the invoice line). The authoritative status
- * still arrives via `customer.subscription.*`.
+ * still arrives via `customer.subscription.*`. With `exec` the write joins
+ * the caller's transaction; without it the operation runs in one dedicated
+ * transaction.
  */
-export async function applyInvoicePaid(
+export function applyInvoicePaid(
+  subscriptionId: string,
+  periodEnd: Date | null,
+  now: Date,
+  exec?: DbExecutor,
+): Promise<{ outcome: "recorded" | "unknown_subscription" }> {
+  if (exec) {
+    return applyInvoicePaidIn(exec, subscriptionId, periodEnd, now);
+  }
+  return getDb().transaction((tx) =>
+    applyInvoicePaidIn(tx, subscriptionId, periodEnd, now),
+  );
+}
+
+async function applyInvoicePaidIn(
+  exec: DbExecutor,
   subscriptionId: string,
   periodEnd: Date | null,
   now: Date,
 ): Promise<{ outcome: "recorded" | "unknown_subscription" }> {
-  const db = getDb();
-  return db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
-      .limit(1);
-    const row = rows[0];
-    if (!row) {
-      return { outcome: "unknown_subscription" as const };
-    }
-    await tx
-      .update(subscriptions)
-      .set({
-        paymentFailedAt: null,
-        currentPeriodEnd: periodEnd ?? row.currentPeriodEnd,
-        updatedAt: now,
-      })
-      .where(eq(subscriptions.userId, row.userId));
-    return { outcome: "recorded" as const };
-  });
+  const rows = await exec
+    .select()
+    .from(subscriptions)
+    .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) {
+    return { outcome: "unknown_subscription" as const };
+  }
+  await exec
+    .update(subscriptions)
+    .set({
+      paymentFailedAt: null,
+      currentPeriodEnd: periodEnd ?? row.currentPeriodEnd,
+      updatedAt: now,
+    })
+    .where(eq(subscriptions.userId, row.userId));
+  return { outcome: "recorded" as const };
 }
 
 /**

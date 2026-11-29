@@ -152,6 +152,46 @@ async function insertEventFailureTrigger(): Promise<() => Promise<void>> {
   };
 }
 
+/**
+ * Injects a failure at the event-COMPLETION step: the trigger fires on the
+ * processed_at/outcome UPDATE, which runs AFTER every mirror/session write
+ * inside the same transaction and immediately before commit — the exact
+ * review-loop-1 failure point (mirror mutated, event not yet completed).
+ */
+async function insertEventCompletionFailureTrigger(): Promise<
+  () => Promise<void>
+> {
+  const name = `tests_done_evt_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  await pool.query(
+    `CREATE OR REPLACE FUNCTION ${name}_raise() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'injected stripe_event completion failure (test)'; END; $fn$;`,
+  );
+  await pool.query(
+    `CREATE TRIGGER ${name} BEFORE UPDATE ON "stripe_event" FOR EACH ROW WHEN (NEW.processed_at IS NOT NULL) EXECUTE FUNCTION ${name}_raise();`,
+  );
+  return async () => {
+    await pool.query(`DROP TRIGGER IF EXISTS ${name} ON "stripe_event"`);
+    await pool.query(`DROP FUNCTION IF EXISTS ${name}_raise()`);
+  };
+}
+
+async function eventRowCount(eventId: string): Promise<number> {
+  return (
+    await pool.query(
+      `SELECT count(*)::int AS n FROM "stripe_event" WHERE "id" = $1`,
+      [eventId],
+    )
+  ).rows[0].n as number;
+}
+
+async function processedEventCount(eventId: string): Promise<number> {
+  return (
+    await pool.query(
+      `SELECT count(*)::int AS n FROM "stripe_event" WHERE "id" = $1 AND "processed_at" IS NOT NULL`,
+      [eventId],
+    )
+  ).rows[0].n as number;
+}
+
 /** A minimal Stripe subscription object (item-level billing period). */
 function subscriptionObject(overrides: {
   id: string;
@@ -742,6 +782,179 @@ describeDb("cloud billing core (#29)", () => {
         )
       ).rows[0].n,
     ).toBe(1);
+  });
+
+  it("failure AFTER the mirror write rolls back event, mirror AND revocation together (one transaction)", async () => {
+    const { id: userId } = await insertUser("atomiclock");
+    await pool.query(
+      `INSERT INTO "subscription"
+        ("user_id", "stripe_customer_id", "stripe_subscription_id", "price_id", "status", "current_period_end", "created_at", "updated_at")
+       VALUES ($1, 'cus_atomic_${RUN}', 'sub_atomic_${RUN}', 'price_test_monthly_sgd5', 'active', $2, now(), now())`,
+      [userId, new Date(NOW.getTime() + 86_400_000)],
+    );
+    const token = await insertSession(userId);
+    const before = await mirrorRow(userId);
+
+    const { handleStripeWebhookRequest } =
+      await import("../../src/server/handlers/stripe-webhook");
+    const body = stripeEventJson(
+      `evt_atomic_${RUN}`,
+      "customer.subscription.deleted",
+      subscriptionObject({
+        id: `sub_atomic_${RUN}`,
+        customer: `cus_atomic_${RUN}`,
+        status: "canceled",
+      }),
+    );
+    const deliver = () =>
+      handleStripeWebhookRequest({
+        method: "POST",
+        headers: new Headers({
+          "stripe-signature": signPayload(body, Math.floor(Date.now() / 1000)),
+          "content-type": "application/json",
+        }),
+        rawBody: body,
+      });
+
+    // The injected failure fires at the completion UPDATE — after the
+    // mirror mutation and the locked-transition revocation, before commit.
+    const drop = await insertEventCompletionFailureTrigger();
+    let failed: Response;
+    try {
+      failed = await deliver();
+    } finally {
+      await drop();
+    }
+    expect(failed.status).toBe(503);
+    // NOTHING durable: no event row, no mirror mutation, and the session
+    // revocation rolled back WITH the locked transition (atomicity).
+    expect(await eventRowCount(`evt_atomic_${RUN}`)).toBe(0);
+    const after = await mirrorRow(userId);
+    expect(after?.status).toBe("active");
+    expect(after?.access_end_at).toBeNull();
+    expect(after?.updated_at).toEqual(before?.updated_at);
+    expect(await sessionRowCount(userId)).toBe(1);
+
+    // Retry after recovery applies durably: canceled mirror, access-end
+    // timestamp, revoked sessions, one processed event row.
+    const ok = await deliver();
+    expect(ok.status).toBe(200);
+    const row = await mirrorRow(userId);
+    expect(row?.status).toBe("canceled");
+    expect(row?.access_end_at).toBeTruthy();
+    expect(await sessionRowCount(userId)).toBe(0);
+    expect(await processedEventCount(`evt_atomic_${RUN}`)).toBe(1);
+    void token;
+  });
+
+  it("failure after the invoice grace write leaves payment_failed_at unrecorded and no event row", async () => {
+    const { id: userId } = await insertUser("atomicgrace");
+    await pool.query(
+      `INSERT INTO "subscription"
+        ("user_id", "stripe_customer_id", "stripe_subscription_id", "price_id", "status", "created_at", "updated_at")
+       VALUES ($1, 'cus_agrace_${RUN}', 'sub_agrace_${RUN}', 'price_test_monthly_sgd5', 'active', now(), now())`,
+      [userId],
+    );
+    const { processStripeEvent } =
+      await import("../../src/server/billing/webhook-core");
+    const event = JSON.parse(
+      stripeEventJson(`evt_agrace_${RUN}`, "invoice.payment_failed", {
+        subscription: `sub_agrace_${RUN}`,
+        lines: { data: [] },
+      }),
+    );
+    const drop = await insertEventCompletionFailureTrigger();
+    let threw: unknown;
+    try {
+      await processStripeEvent(event, { now: NOW });
+    } catch (error) {
+      threw = error;
+    } finally {
+      await drop();
+    }
+    expect(threw).toBeDefined();
+    // The grace bookkeeping and the event row rolled back together.
+    expect((await mirrorRow(userId))?.payment_failed_at).toBeNull();
+    expect(await eventRowCount(`evt_agrace_${RUN}`)).toBe(0);
+
+    // Retry after recovery records durably.
+    expect(await processStripeEvent(event, { now: NOW })).toEqual({
+      kind: "processed",
+      outcome: "payment_failed",
+    });
+    expect((await mirrorRow(userId))?.payment_failed_at).toBeTruthy();
+    expect(await processedEventCount(`evt_agrace_${RUN}`)).toBe(1);
+  });
+
+  it("concurrent duplicate deliveries serialize: effects apply exactly once", async () => {
+    const { id: userId } = await insertUser("concdup");
+    await pool.query(
+      `INSERT INTO "subscription"
+        ("user_id", "stripe_customer_id", "stripe_subscription_id", "price_id", "status", "created_at", "updated_at")
+       VALUES ($1, 'cus_concdup_${RUN}', 'sub_concdup_${RUN}', 'price_test_monthly_sgd5', 'active', now(), now())`,
+      [userId],
+    );
+    const token = await insertSession(userId);
+    const { processStripeEvent } =
+      await import("../../src/server/billing/webhook-core");
+    // The locked transition (canceled) carries the heaviest mirror effect:
+    // revocation of every session row. Six concurrent deliveries of the
+    // SAME event id — the row lock serializes them, so exactly one applies
+    // and the rest ack as duplicates of the durable processing.
+    const event = JSON.parse(
+      stripeEventJson(
+        `evt_concdup_${RUN}`,
+        "customer.subscription.deleted",
+        subscriptionObject({
+          id: `sub_concdup_${RUN}`,
+          customer: `cus_concdup_${RUN}`,
+          status: "canceled",
+        }),
+      ),
+    );
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => processStripeEvent(event, { now: NOW })),
+    );
+    const processed = results.filter((r) => r.kind === "processed");
+    const duplicates = results.filter((r) => r.kind === "duplicate");
+    expect(processed).toHaveLength(1);
+    expect(duplicates).toHaveLength(5);
+    expect(processed[0]).toEqual({
+      kind: "processed",
+      outcome: "canceled_applied",
+    });
+    // The event row exists exactly once, durably processed.
+    expect(await processedEventCount(`evt_concdup_${RUN}`)).toBe(1);
+    // The effects applied ONCE through the single applied delivery.
+    expect((await mirrorRow(userId))?.status).toBe("canceled");
+    expect((await mirrorRow(userId))?.access_end_at).toBeTruthy();
+    expect(await sessionRowCount(userId)).toBe(0);
+    void token;
+  });
+
+  it("checkout fetch failure writes nothing: the Stripe call happens before the transaction", async () => {
+    const { id: userId } = await insertUser("fetchfail");
+    const { processStripeEvent } =
+      await import("../../src/server/billing/webhook-core");
+    const event = JSON.parse(
+      stripeEventJson(`evt_fetchfail_${RUN}`, "checkout.session.completed", {
+        id: "cs_fetchfail",
+        client_reference_id: userId,
+        subscription: `sub_fetchfail_${RUN}`,
+        customer: `cus_fetchfail_${RUN}`,
+      }),
+    );
+    await expect(
+      processStripeEvent(event, {
+        now: NOW,
+        fetchSubscription: async () => {
+          throw new Error("simulated stripe outage");
+        },
+      }),
+    ).rejects.toThrow("simulated stripe outage");
+    // Nothing durable — no event row, no mirror row.
+    expect(await eventRowCount(`evt_fetchfail_${RUN}`)).toBe(0);
+    expect(await mirrorRow(userId)).toBeNull();
   });
 
   it("webhook core statuses: 405 non-POST, 400 missing/invalid signature, 404 self-host, 503 not-ready (FR-26/FR-30)", async () => {

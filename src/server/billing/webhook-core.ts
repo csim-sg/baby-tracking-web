@@ -5,11 +5,14 @@
  * Idempotency (TR-07; SPEC §Data model `stripe_event`): the event id is
  * the primary key. Processing is all-or-nothing per delivery —
  *
+ *   pre-read processed events (duplicate fast path, no reprocessing)
+ *   Checkout attribution fetch (bounded network call, OUTSIDE any
+ *   transaction — its immutable snapshot is the transaction's input)
  *   BEGIN
  *     INSERT stripe_event (id, type) ON CONFLICT DO NOTHING
  *     SELECT ... FOR UPDATE          -- serializes concurrent duplicates
  *     already processed?  -> COMMIT, ack 200 without reprocessing
- *     apply the event to the mirror
+ *     apply the event to the mirror (SAME transaction)
  *     UPDATE processed_at/outcome
  *   COMMIT -> 200 {received:true}
  *   any failure -> ROLLBACK -> 500 (Stripe retries; nothing durable
@@ -48,6 +51,8 @@ import {
   applyInvoicePaid,
   markPaymentFailed,
   snapshotFromStripeSubscription,
+  type DbExecutor,
+  type SubscriptionSnapshot,
 } from "./subscription-service";
 import type { SubscriptionSnapshotFetcher } from "./reconcile";
 
@@ -134,6 +139,13 @@ export function invoiceSubscriptionContext(invoice: unknown): {
  * transient database failure (the caller answers 503/500 so Stripe
  * retries); expected non-transient conditions are returned as recorded
  * outcomes with 2xx.
+ *
+ * ONE transaction boundary: the `stripe_event` row and every mirror and
+ * session write of `applyEventToMirror` run on the SAME transaction, so a
+ * failure anywhere commits neither. The only Stripe network call (Checkout
+ * attribution) happens BEFORE the transaction opens and hands its fetched
+ * immutable snapshot in; a transient Stripe failure therefore throws
+ * before anything is written.
  */
 export async function processStripeEvent(
   event: ParsedStripeEvent,
@@ -143,6 +155,27 @@ export async function processStripeEvent(
   },
 ): Promise<ProcessResult> {
   const db = getDb();
+
+  // Fast duplicate path: only an event whose durable processing has
+  // COMMITTED (processed_at set) is acked here without reprocessing. This
+  // non-locking pre-read merely avoids a Stripe fetch for known
+  // duplicates — the authoritative duplicate decision remains the
+  // row-locked check inside the transaction below.
+  const prior = firstRow(
+    await db.execute(
+      sql`SELECT "processed_at" FROM "stripe_event" WHERE "id" = ${event.id} LIMIT 1`,
+    ),
+  );
+  if (prior && prior["processed_at"] !== null) {
+    return { kind: "duplicate" as const };
+  }
+
+  // Checkout attribution fetch (bounded 3s client): OUTSIDE the database
+  // transaction — the pool connection is never held across a network
+  // call. The fetched snapshot is the immutable input to the single
+  // transaction below.
+  const checkout = await prepareCheckoutSnapshot(event, opts);
+
   return db.transaction(async (tx) => {
     await tx.execute(
       sql`INSERT INTO "stripe_event" ("id", "type") VALUES (${event.id}, ${event.type}) ON CONFLICT ("id") DO NOTHING`,
@@ -150,17 +183,17 @@ export async function processStripeEvent(
     const locked = await tx.execute(
       sql`SELECT "processed_at", "outcome" FROM "stripe_event" WHERE "id" = ${event.id} FOR UPDATE`,
     );
-    const rows =
-      (locked as unknown as { rows?: Array<Record<string, unknown>> }).rows ??
-      [];
-    const existing = rows[0];
+    const existing = firstRow(locked);
     if (existing && existing["processed_at"] !== null) {
       // Duplicate of a durably processed event: acknowledge without
       // reprocessing (TR-07; SPEC `stripe_event` contract).
       return { kind: "duplicate" as const };
     }
 
-    const outcome = await applyEventToMirror(event, opts);
+    // The event row and every mirror/session write below commit — or
+    // roll back — together (review loop 1: no nested independent
+    // transactions).
+    const outcome = await applyEventToMirror(tx, event, opts, checkout);
     await tx.execute(
       sql`UPDATE "stripe_event" SET "processed_at" = ${opts.now}, "outcome" = ${outcome} WHERE "id" = ${event.id}`,
     );
@@ -168,13 +201,55 @@ export async function processStripeEvent(
   });
 }
 
+/** The first row of a raw pg result, if any. */
+function firstRow(result: unknown): Record<string, unknown> | undefined {
+  const rows = (result as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+  return rows[0];
+}
+
+/** Checkout attribution resolved BEFORE the transaction opens. */
+type CheckoutPreparation =
+  | { kind: "not_checkout" }
+  | { kind: "missing_user" }
+  | { kind: "no_subscription" }
+  | { kind: "invalid_snapshot" }
+  | { kind: "ready"; snapshot: SubscriptionSnapshot; userId: string };
+
+async function prepareCheckoutSnapshot(
+  event: ParsedStripeEvent,
+  opts: { fetchSubscription?: CheckoutSubscriptionFetcher },
+): Promise<CheckoutPreparation> {
+  if (event.type !== "checkout.session.completed") {
+    return { kind: "not_checkout" };
+  }
+  const session = event.data.object as Record<string, unknown>;
+  const userId = checkoutUserReference(session);
+  if (!userId) {
+    return { kind: "missing_user" };
+  }
+  const subscriptionId = checkoutSubscriptionId(session);
+  if (!subscriptionId) {
+    return { kind: "no_subscription" };
+  }
+  // A transient Stripe failure must propagate: nothing has been written,
+  // the delivery is answered 5xx and Stripe retries (FR-30 — 2xx only
+  // after durable processing).
+  const raw = await (opts.fetchSubscription ?? defaultFetchSubscription)(
+    subscriptionId,
+  );
+  const snapshot = snapshotFromStripeSubscription(raw);
+  if (!snapshot || snapshot.priceId === null) {
+    return { kind: "invalid_snapshot" };
+  }
+  return { kind: "ready", snapshot, userId };
+}
+
 /** Applies one event to the mirror (inside the caller's transaction). */
 async function applyEventToMirror(
+  exec: DbExecutor,
   event: ParsedStripeEvent,
-  opts: {
-    now: Date;
-    fetchSubscription?: CheckoutSubscriptionFetcher;
-  },
+  opts: { now: Date },
+  checkout: CheckoutPreparation,
 ): Promise<WebhookOutcome> {
   if (SUBSCRIPTION_EVENTS.has(event.type)) {
     const snapshot = snapshotFromStripeSubscription(event.data.object);
@@ -185,10 +260,11 @@ async function applyEventToMirror(
       // A deleted subscription is the canceled state (FR-33 locked kind).
       snapshot.status = "canceled";
     }
-    const applied = await applySubscriptionSnapshot(snapshot, {
-      now: opts.now,
-      attachUserId: null,
-    });
+    const applied = await applySubscriptionSnapshot(
+      snapshot,
+      { now: opts.now, attachUserId: null },
+      exec,
+    );
     if (applied.outcome === "unknown_customer") {
       return "unknown_customer";
     }
@@ -201,34 +277,27 @@ async function applyEventToMirror(
   }
 
   if (event.type === "checkout.session.completed") {
-    const session = event.data.object as Record<string, unknown>;
-    const userId = checkoutUserReference(session);
-    if (!userId) {
-      // Without the user reference the event cannot grant anything —
-      // recorded, acknowledged, no mirror change (fail closed).
-      return "checkout_missing_user";
+    switch (checkout.kind) {
+      case "not_checkout":
+        return "ignored";
+      case "missing_user":
+        // Without the user reference the event cannot grant anything —
+        // recorded, acknowledged, no mirror change (fail closed).
+        return "checkout_missing_user";
+      case "no_subscription":
+        // Checkout without a subscription (not subscription mode):
+        // nothing to mirror; recorded.
+        return "ignored";
+      case "invalid_snapshot":
+        return "invalid_payload";
+      case "ready":
+        break;
     }
-    const subscriptionId = checkoutSubscriptionId(session);
-    if (!subscriptionId) {
-      // Checkout without a subscription (not subscription mode): nothing
-      // to mirror; recorded.
-      return "ignored";
-    }
-    // A transient Stripe failure must propagate: the transaction rolls
-    // back and the delivery is answered 5xx so Stripe retries (FR-30 —
-    // 2xx only after durable processing). Only non-transient, expected
-    // conditions are recorded outcomes.
-    const raw = await (opts.fetchSubscription ?? defaultFetchSubscription)(
-      subscriptionId,
+    const applied = await applySubscriptionSnapshot(
+      checkout.snapshot,
+      { now: opts.now, attachUserId: checkout.userId },
+      exec,
     );
-    const snapshot = snapshotFromStripeSubscription(raw);
-    if (!snapshot || snapshot.priceId === null) {
-      return "invalid_payload";
-    }
-    const applied = await applySubscriptionSnapshot(snapshot, {
-      now: opts.now,
-      attachUserId: userId,
-    });
     if (applied.outcome === "duplicate_subscription_rejected") {
       return "duplicate_subscription_rejected";
     }
@@ -247,8 +316,8 @@ async function applyEventToMirror(
     }
     const result =
       event.type === "invoice.paid"
-        ? await applyInvoicePaid(subscriptionId, periodEnd, opts.now)
-        : await markPaymentFailed(subscriptionId, opts.now);
+        ? await applyInvoicePaid(subscriptionId, periodEnd, opts.now, exec)
+        : await markPaymentFailed(subscriptionId, opts.now, exec);
     if (result.outcome === "unknown_subscription") {
       return "unknown_subscription";
     }

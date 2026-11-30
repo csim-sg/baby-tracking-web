@@ -1,11 +1,11 @@
 /**
- * /terms — public terms disclosure (SPEC-003 S1a, issue #57).
- * Rendered claims are limited to the founder-approved FR-05 access-policy
- * points; the full terms/obligation text is owned by SPEC-002 #40 and
- * renders as an explicit pending slot — see -public-content.ts. No tax,
- * liability or governing-law characterisation beyond the FR-03 merchant
- * facts. Free-surface route: no digital gate, no readiness coupling, no
- * GTM, no DB/auth/billing import.
+ * /terms — public terms disclosure (SPEC-003 S1a/S1b, issue #57).
+ * Copy is the Strategist-authored S1b terms body (rows TE-01–TE-29 plus
+ * editorial IDs, including the corrected TE-03), provenance-mapped in
+ * -public-content.ts. No tax, uptime or indemnity wording is added beyond
+ * the deck; TE-27 governing-law wording is draft legal text pending S6.
+ * Free-surface route: no digital gate, no readiness coupling, no GTM, no
+ * DB/auth/billing import.
  */
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -16,8 +16,8 @@ export const Route = createFileRoute("/terms")({
   component: TermsPage,
   head: () => ({
     meta: [
-      { title: TERMS_PAGE.metaTitle },
-      { name: "description", content: TERMS_PAGE.metaDescription },
+      { title: TERMS_PAGE.metaTitle.text },
+      { name: "description", content: TERMS_PAGE.metaDescription.text },
     ],
   }),
 });

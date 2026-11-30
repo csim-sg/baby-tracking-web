@@ -1,11 +1,11 @@
 /**
- * /privacy — public privacy disclosure (SPEC-003 S1a, issue #57).
- * Rendered claims are limited to the founder-approved FR-12/FR-14 and
- * FR-08/FR-11 policy sources; processors, locations, backups, operator
- * access, the full notice body (#40) and the analytics runtime statement
- * (S2/#54) render as explicit pending slots — see -public-content.ts.
- * Free-surface route: no digital gate, no readiness coupling, no GTM, no
- * DB/auth/billing import.
+ * /privacy — public privacy disclosure (SPEC-003 S1a/S1b, issue #57).
+ * Copy is the Strategist-authored S1b privacy notice (rows PV-01–PV-35
+ * plus editorial IDs), provenance-mapped in -public-content.ts. The four
+ * localized factual slots (service inventory, analytics copy, retention
+ * details, processor facts) render here as visible tripwires — S8 must
+ * reject any page that still carries one. Free-surface route: no digital
+ * gate, no readiness coupling, no GTM, no DB/auth/billing import.
  */
 import { createFileRoute } from "@tanstack/react-router";
 
@@ -16,8 +16,8 @@ export const Route = createFileRoute("/privacy")({
   component: PrivacyPage,
   head: () => ({
     meta: [
-      { title: PRIVACY_PAGE.metaTitle },
-      { name: "description", content: PRIVACY_PAGE.metaDescription },
+      { title: PRIVACY_PAGE.metaTitle.text },
+      { name: "description", content: PRIVACY_PAGE.metaDescription.text },
     ],
   }),
 });

@@ -1,35 +1,45 @@
 /**
- * Shared frame for the four public disclosure pages (SPEC-003 S1a, issue
- * #57). Non-route file (TanStack Router `-` prefix), the same convention as
- * -auth-ui.tsx.
+ * Shared frame for the four public disclosure pages (SPEC-003 S1a/S1b,
+ * issue #57). Non-route file (TanStack Router `-` prefix), the same
+ * convention as -auth-ui.tsx.
  *
  * One frame, rendered from the -public-content.ts module: header with the
  * public nav landmark (cross-links between the four pages), a single main
- * landmark per page, and a footer with the FR-03 merchant facts. Plain
- * anchors only — full-document loads, no client-side router state. The
- * pages never load GTM/analytics in any mode (the root document computes
- * the flag from the route; cloud `/` only), and no digital/DB/auth/billing
- * module is imported here.
+ * landmark per page, the page-level draft notice (data-draft-notice, S1b),
+ * and a footer with the F-01 merchant facts. Claim sentences render from
+ * the typed segment/link model — no raw HTML strings, no markdown, no
+ * absolute URLs; link targets are PublicPagePath values. Bare email
+ * addresses linkify to mailto: only where the copy contains them (they are
+ * contained to /support by test). Plain anchors only — full-document
+ * loads, no client-side router state. The pages never load GTM/analytics
+ * in any mode (the root document computes the flag from the route; cloud
+ * `/` only), and no digital/DB/auth/billing module is imported here.
  *
  * Pending slots render as visible, greppable tripwires (data-pending-slot)
- * so S1b cannot silently forget them; see the issue's Content Permission
- * Boundary. Styling uses only existing Tailwind theme tokens; app.css is
- * unchanged and the `/` parity surface is untouched.
+ * so S8 can reject any page that still carries one; exactly four exist,
+ * all on /privacy. Styling uses only existing Tailwind theme tokens;
+ * app.css is unchanged and the `/` parity surface is untouched.
  */
 import type { ReactNode } from "react";
 
 import {
+  BRAND_WORDMARK,
+  DRAFT_NOTICE,
   FOOTER_MERCHANT_CLAIM,
+  HOME_LINK_LABEL,
+  NAV_ARIA_LABEL,
   PUBLIC_NAV_LINKS,
+  SKIP_LINK_LABEL,
   type Claim,
+  type ClaimSegment,
   type PendingSlot,
   type PublicPage,
 } from "./-public-content";
 
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 
-/** Renders claim text, turning bare email addresses into mailto links. */
-function ClaimText({ text }: { text: string }) {
+/** Renders a text segment, turning bare email addresses into mailto links. */
+function SegmentText({ text }: { text: string }) {
   const parts: ReactNode[] = [];
   let lastIndex = 0;
   for (const match of text.matchAll(EMAIL_PATTERN)) {
@@ -54,7 +64,19 @@ function ClaimText({ text }: { text: string }) {
 function ClaimParagraph({ claim }: { claim: Claim }) {
   return (
     <p className="text-[15px] leading-relaxed text-stone-700">
-      <ClaimText text={claim.text} />
+      {claim.segments.map((segment: ClaimSegment, index: number) =>
+        segment.kind === "link" ? (
+          <a
+            key={`${claim.id}:${index}`}
+            href={segment.target}
+            className="text-control-green underline underline-offset-2 hover:no-underline"
+          >
+            {segment.text}
+          </a>
+        ) : (
+          <SegmentText key={`${claim.id}:${index}`} text={segment.text} />
+        ),
+      )}
     </p>
   );
 }
@@ -65,7 +87,7 @@ function PendingSlotBox({ slot }: { slot: PendingSlot }) {
       data-pending-slot={slot.id}
       className="mt-3 rounded-lg border border-dashed border-stone-300 bg-white p-4"
     >
-      <p className="text-xs font-semibold uppercase tracking-wide text-chip-ink">
+      <p className="text-xs font-semibold tracking-wide text-chip-ink">
         {slot.label}
       </p>
       <p className="mt-1 text-sm text-stone-600">{slot.note}</p>
@@ -80,14 +102,14 @@ export function PublicPageFrame({ page }: { page: PublicPage }) {
         href="#public-main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-control-green focus:shadow"
       >
-        Skip to content
+        {SKIP_LINK_LABEL.text}
       </a>
       <header className="border-b border-line bg-white">
         <div className="mx-auto flex w-full max-w-2xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-4">
           <span className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900">
-            Toddlebook
+            {BRAND_WORDMARK.text}
           </span>
-          <nav aria-label="Public pages">
+          <nav aria-label={NAV_ARIA_LABEL.text}>
             <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
               {PUBLIC_NAV_LINKS.map((link) => (
                 <li key={link.path}>
@@ -109,17 +131,23 @@ export function PublicPageFrame({ page }: { page: PublicPage }) {
         className="mx-auto w-full max-w-2xl flex-1 px-4 py-10"
       >
         <h1 className="font-[family-name:var(--font-display)] text-2xl font-extrabold text-stone-900">
-          {page.h1}
+          {page.h1.text}
         </h1>
-        <p className="mt-2 text-sm text-stone-600">{page.purpose}</p>
+        <p className="mt-2 text-sm text-stone-600">{page.purpose.text}</p>
+        <p
+          data-draft-notice={DRAFT_NOTICE.text}
+          className="mt-4 inline-block rounded-lg border border-dashed border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-chip-ink"
+        >
+          {DRAFT_NOTICE.text}
+        </p>
         {page.sections.map((section) => (
-          <section key={section.heading} className="mt-8">
+          <section key={section.heading.id} className="mt-8">
             <h2 className="font-[family-name:var(--font-display)] text-base font-extrabold text-stone-900">
-              {section.heading}
+              {section.heading.text}
             </h2>
             <div className="mt-2 flex flex-col gap-2">
               {(section.claims ?? []).map((claim) => (
-                <ClaimParagraph key={claim.text} claim={claim} />
+                <ClaimParagraph key={claim.id} claim={claim} />
               ))}
               {(section.pendingSlots ?? []).map((slot) => (
                 <PendingSlotBox key={slot.id} slot={slot} />
@@ -131,13 +159,13 @@ export function PublicPageFrame({ page }: { page: PublicPage }) {
       <footer className="border-t border-line bg-white">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-4 py-6">
           <p className="text-xs leading-relaxed text-chip-ink">
-            <ClaimText text={FOOTER_MERCHANT_CLAIM.text} />
+            <SegmentText text={FOOTER_MERCHANT_CLAIM.segments[0]!.text} />
           </p>
           <a
             href="/"
             className="text-sm font-medium text-control-green underline-offset-2 hover:underline"
           >
-            Go to the Toddlebook home
+            {HOME_LINK_LABEL.text}
           </a>
         </div>
       </footer>

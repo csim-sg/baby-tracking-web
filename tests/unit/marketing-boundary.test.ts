@@ -16,7 +16,13 @@
 // - the digital-gate enumeration is unchanged: `/marketing/**` is NOT a
 //   gated digital path (ADR-003 condition 6 — login-free by design);
 // - the FR-35 export module never references the marketing tables
-//   (condition 3 — consent/suppression stay out of the care export).
+//   (condition 3 — consent/suppression stay out of the care export);
+// - the settings server function maps the internal suggestion match
+//   through `toSuggestionPayload`: the internal matched-rule id never
+//   crosses the client boundary (reviewer pass 1 on PR #70; FR-13a's
+//   rule match is a boolean signal, ADR-003 §5/§6 payload keys are
+//   exactly {category, sample} — runtime proof in
+//   tests/unit/marketing-suggestion-copy.test.ts).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -130,5 +136,22 @@ describe("marketing module boundary (issue #53; ADR-003 §8)", () => {
     );
     expect(source.includes("marketing_consent_event")).toBe(false);
     expect(source.includes("marketing_suppression")).toBe(false);
+  });
+
+  it("getMarketingSettings maps the internal match through toSuggestionPayload (rule id never reaches the client)", () => {
+    // The selection result is INTERNAL (it carries the matched rule id
+    // for rule-order coverage). The server-function boundary must apply
+    // the stripping mapper — a structural guard, because RuleMatch is
+    // structurally assignable to the payload type. Exact payload keys
+    // are proven in tests/unit/marketing-suggestion-copy.test.ts.
+    const source = readFileSync(
+      join("src", "server", "marketing", "settings-fns.ts"),
+      "utf8",
+    );
+    expect(source.includes("toSuggestionPayload(match)")).toBe(true);
+    // The raw internal match is never assigned into the client view
+    // directly (neither shorthand nor property pass-through).
+    expect(/\bsuggestion\s*,/.test(source)).toBe(false);
+    expect(/suggestion:\s*match\s*,/.test(source)).toBe(false);
   });
 });

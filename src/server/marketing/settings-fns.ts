@@ -53,7 +53,7 @@ import {
 import { marketingEnabled } from "./flags";
 import { marketingRateLimitedResponse } from "./http-responses";
 import { selectSuggestionForAccount } from "./selection";
-import type { Suggestion } from "./rules";
+import { toSuggestionPayload, type Suggestion } from "./rules";
 import { authSecret, createWithdrawalToken } from "./tokens";
 
 /** The one purpose S3 stores consent for (marketing_email is a later,
@@ -79,9 +79,11 @@ export type MarketingSettingsView =
       withdrawToken?: string;
       /**
        * S4 (issue #61): present only when state is `granted` — the
-       * at-most-one allowlisted suggestion (generic category/sample
-       * metadata), or null when no rule matched or selection failed
-       * closed. The flag-off path never reaches selection at all.
+       * at-most-one allowlisted suggestion payload: EXACTLY generic
+       * `{category, sample}` (ADR-003 §5/§6) — or null when no rule
+       * matched or selection failed closed. The internal matched-rule
+       * id never crosses this boundary; the flag-off path never
+       * reaches selection at all.
        */
       suggestion?: Suggestion | null;
     };
@@ -150,9 +152,13 @@ export const getMarketingSettings = createServerFn({ method: "GET" }).handler(
       purpose: SETTINGS_PURPOSE,
     });
     // S4 selection (issue #61): fail-closed, on-demand, at most one
-    // generic suggestion. No signal or profile is persisted; the flag-off
-    // path above never reaches this call.
-    const suggestion = await selectSuggestionForAccount({
+    // generic suggestion. The INTERNAL match (which carries the matched
+    // rule id) is mapped through `toSuggestionPayload` so the client
+    // payload is exactly `{category, sample}` (ADR-003 §5/§6; FR-13a's
+    // rule match is a boolean signal, not a client field). No signal or
+    // profile is persisted; the flag-off path above never reaches this
+    // call.
+    const match = await selectSuggestionForAccount({
       userId: session.id,
     });
     return {
@@ -161,7 +167,7 @@ export const getMarketingSettings = createServerFn({ method: "GET" }).handler(
       textVersion: MARKETING_CONSENT_TEXT_VERSION,
       consentText: MARKETING_CONSENT_TEXT,
       withdrawToken: token,
-      suggestion,
+      suggestion: match ? toSuggestionPayload(match) : null,
     };
   },
 );

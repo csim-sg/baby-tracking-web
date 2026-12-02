@@ -370,7 +370,7 @@ function MarketingConsentSection({
 function SuggestionCard({
   suggestion,
 }: {
-  suggestion: { ruleId: string; category: string; sample: string };
+  suggestion: { category: string; sample: string };
 }) {
   return (
     <div

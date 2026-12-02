@@ -25,6 +25,11 @@
  *   timestamp or any other row is written anywhere (ADR-003 §3).
  * - At most one suggestion, in rule order; the payload is generic
  *   category/sample metadata only (see rules.ts).
+ *
+ * The returned match is INTERNAL to the server (it carries the matched
+ * rule id for rule-order coverage); `getMarketingSettings` is the
+ * server-function boundary and maps it through `toSuggestionPayload`
+ * before anything reaches the client (ADR-003 §5/§6).
  */
 
 import { countRoutineDays } from "../care/routine-days";
@@ -37,7 +42,7 @@ import {
   evaluateRuleSet,
   MARKETING_RULE_SET_V1,
   ruleWindow,
-  type Suggestion,
+  type RuleMatch,
 } from "./rules";
 
 /** The one purpose this slice selects for (marketing_email is a later,
@@ -63,7 +68,7 @@ export type SelectionInput = {
  */
 export async function selectSuggestionForAccount(
   input: SelectionInput,
-): Promise<Suggestion | null> {
+): Promise<RuleMatch | null> {
   try {
     // Release/kill control FIRST: while disabled there is no selection and
     // no care read (ADR-003 acceptance condition 2; issue #61 guardrail).

@@ -19,7 +19,9 @@
  * - At most ONE suggestion per evaluation, in rule order (R1 → R5).
  * - The suggestion payload carries the generic category and sample ONLY —
  *   never the matched care label, a count, a child id, a timestamp or any
- *   account identifier (ADR-003 §5/§6).
+ *   account identifier (ADR-003 §5/§6). The internal matched-rule id is
+ *   stripped at the server-function/client boundary (`toSuggestionPayload`);
+ *   FR-13a's rule match is a boolean signal, not a client-visible field.
  */
 
 export type MarketingRule = {
@@ -86,10 +88,28 @@ export function normalizeItemLabel(raw: string): string {
 
 /** The at-most-one suggestion payload: generic metadata only. */
 export type Suggestion = {
-  readonly ruleId: string;
   readonly category: string;
   readonly sample: string;
 };
+
+/**
+ * INTERNAL evaluator result: the payload plus the matched rule id. The
+ * rule id exists only so the pure evaluator's R1→R5 order can be tested
+ * (and for selection diagnostics); it is part of the internal boolean
+ * rule-match signal (SPEC-003 FR-13a) and must NEVER cross the
+ * server-function/client boundary — map through `toSuggestionPayload`.
+ */
+export type RuleMatch = Suggestion & { readonly ruleId: string };
+
+/**
+ * The ONLY internal→client mapping (ADR-003 §5/§6): strips the internal
+ * rule id so the response/card payload carries exactly `{category,
+ * sample}` — never the matched care label, a count, a child id, a
+ * timestamp or any account identifier.
+ */
+export function toSuggestionPayload(match: RuleMatch): Suggestion {
+  return { category: match.category, sample: match.sample };
+}
 
 /**
  * Inclusive `[from, to]` `YYYY-MM-DD` bounds for the trailing 14-day
@@ -115,12 +135,14 @@ export function ruleWindow(now: Date): { from: string; to: string } {
  * already be normalized (the care aggregate normalizes in SQL); a key
  * that is not exactly a rule label — an unnormalized variant or an
  * unlisted label — is ignored. Returns the FIRST rule (set order) whose
- * threshold is met, or null: at most one suggestion, R1 → R5.
+ * threshold is met, or null: at most one suggestion, R1 → R5. The
+ * returned match is INTERNAL (it carries the matched rule id); client-
+ * facing code maps it through `toSuggestionPayload`.
  */
 export function evaluateRuleSet(
   dayCounts: ReadonlyMap<string, number>,
   rules: readonly MarketingRule[] = MARKETING_RULE_SET_V1,
-): Suggestion | null {
+): RuleMatch | null {
   for (const rule of rules) {
     const days = dayCounts.get(rule.label);
     if (days !== undefined && days >= rule.minDistinctDays) {

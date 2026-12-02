@@ -8,8 +8,9 @@
 //   ("medical") appears exactly once, in the NEGATED disclaimer phrase;
 // - no brand, vendor, URL, price, discount, sponsorship or affiliate
 //   wording exists anywhere in the suggestion copy (none is approved —
-//   AC-10); the suggestion payload carries generic metadata only
-//   (ruleId/category/sample — no URL, no identifier fields);
+//   AC-10); the client payload is EXACTLY generic {category, sample} —
+//   the internal matched-rule id never crosses the server-function
+//   boundary (SPEC-003 FR-13a boolean signal; ADR-003 §5/§6);
 // - zero outbound capability in the marketing module: no HTTP client, no
 //   email/SMTP dependency anywhere under src/server/marketing (FR-14
 //   "no vendor request at selection"; AC-11 "no email sender"), and the
@@ -23,6 +24,7 @@ import { selectSuggestionForAccount } from "../../src/server/marketing/selection
 import {
   evaluateRuleSet,
   MARKETING_RULE_SET_V1,
+  toSuggestionPayload,
 } from "../../src/server/marketing/rules";
 import {
   SUGGESTION_CARD_DISCLAIMER,
@@ -101,19 +103,28 @@ describe("suggestion copy review (FR-15; AC-09)", () => {
 });
 
 describe("suggestion payload and link boundary (FR-14; AC-08)", () => {
-  it("the payload is generic metadata only — no URL or identifier field", () => {
-    const suggestion = evaluateRuleSet(new Map([["diaper", 3]]));
-    expect(suggestion).not.toBeNull();
-    expect(Object.keys(suggestion as object).sort()).toEqual([
+  it("the client payload is exactly {category, sample} — no rule id, URL or identifier field", () => {
+    // The evaluator's internal match carries the rule id (used for R1→R5
+    // order coverage at the pure-evaluator level, see
+    // tests/unit/marketing-rules.test.ts); the ONLY internal→client
+    // mapping strips it, and the server-function boundary uses it.
+    const match = evaluateRuleSet(new Map([["diaper", 3]]));
+    expect(match).not.toBeNull();
+    expect(Object.keys(match as object).sort()).toEqual([
       "category",
       "ruleId",
       "sample",
     ]);
-    const serialized = JSON.stringify(suggestion);
+    const payload = toSuggestionPayload(match!);
+    expect(Object.keys(payload).sort()).toEqual(["category", "sample"]);
+    const serialized = JSON.stringify(payload);
     expect(serialized.includes("http")).toBe(false);
-    // No user/child/consent/profile identifier fields exist to carry data.
+    // No internal rule identifier and no user/child/consent/profile
+    // identifier field exists to carry data.
     expect(
-      /user|child|nickname|consent|profile|token|email|count/i.test(serialized),
+      /ruleid|user|child|nickname|consent|profile|token|email|count/i.test(
+        serialized,
+      ),
     ).toBe(false);
   });
 

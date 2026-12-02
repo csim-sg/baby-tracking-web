@@ -1,14 +1,18 @@
-// Module-boundary guardrails for the marketing slice (issue #53; ADR-003
-// §8; ARCH-002 allowed-dependency update). Structural checks over source:
+// Module-boundary guardrails for the marketing slice (issues #53/#61;
+// ADR-003 §5/§8; ARCH-002 allowed-dependency update). Structural checks
+// over source:
 //
 // - the `/` render graph imports no marketing module (marketing may never
 //   enter the free product's render path);
 // - `src/server/care/**` imports no marketing module (care must not depend
-//   on marketing; the S4 care aggregate will be imported BY marketing, in
-//   S4 only);
-// - `src/server/marketing/**` imports no Stripe/billing, no care module,
-//   no server-flags/runtime-config render graph, and reads no care free
-//   text (S3 has NO care read at all — selection is S4);
+//   on marketing; the S4 care aggregate is imported BY marketing, in S4
+//   only);
+// - `src/server/marketing/**` imports no Stripe/billing, no render-flag
+//   graph, and — among care modules — ONLY the narrow routine-days
+//   aggregate (S4, issue #61; ADR-003 §8);
+// - the care aggregate itself reads only `item_label` + `log_date`: its
+//   source never references the free-text columns (query-audit behavior
+//   evidence lives in tests/integration/marketing-selection.test.ts);
 // - the digital-gate enumeration is unchanged: `/marketing/**` is NOT a
 //   gated digital path (ADR-003 condition 6 — login-free by design);
 // - the FR-35 export module never references the marketing tables
@@ -65,30 +69,49 @@ describe("marketing module boundary (issue #53; ADR-003 §8)", () => {
     }
   });
 
-  it("marketing modules import no billing/Stripe, no care, and no render-flag graph", () => {
+  it("marketing modules import no billing/Stripe and no render-flag graph", () => {
     for (const file of tsFilesUnder(join("src", "server", "marketing"))) {
       const specifiers = importSpecifiers(readFileSync(file, "utf8"));
       const offending = specifiers.filter((specifier) =>
-        /stripe|billing|server\/care|server-flags|runtime-config/.test(
-          specifier,
-        ),
+        /stripe|billing|server-flags|runtime-config/.test(specifier),
       );
-      expect(offending, `${file} must not import ${offending.join(", ")}`).toEqual(
-        [],
-      );
+      expect(
+        offending,
+        `${file} must not import ${offending.join(", ")}`,
+      ).toEqual([]);
     }
   });
 
-  it("marketing modules perform no care free-text read in S3 (no care import at all)", () => {
-    // S3 stores consent only; the owner-scoped care aggregate
-    // (countRoutineDays) arrives with S4. Until then any care import in the
-    // marketing module would be out of scope.
+  it("marketing imports only the narrow routine-days care aggregate (S4)", () => {
+    // S4 (issue #61) adds the owner-scoped care aggregate. The ONLY care
+    // module `src/server/marketing` may import is the routine-days
+    // aggregate (ADR-003 §8); every other care import stays out of bounds.
     for (const file of tsFilesUnder(join("src", "server", "marketing"))) {
       const specifiers = importSpecifiers(readFileSync(file, "utf8"));
+      const careImports = specifiers.filter((specifier) =>
+        specifier.includes("care"),
+      );
       expect(
-        specifiers.filter((specifier) => specifier.includes("care")),
-        `${file} must not import care in S3`,
+        careImports.filter((specifier) => !specifier.includes("routine-days")),
+        `${file} may import only the routine-days aggregate from care`,
       ).toEqual([]);
+    }
+  });
+
+  it("the routine-days aggregate reads only item_label and log_date (no free text)", () => {
+    // Structural query audit: the aggregate's source never references the
+    // free-text columns (or any other care column) — the executed-SQL
+    // audit in tests/integration/marketing-selection.test.ts proves the
+    // runtime behavior against a real database.
+    const source = readFileSync(
+      join("src", "server", "care", "routine-days.ts"),
+      "utf8",
+    );
+    for (const column of ["note", "value", "nickname"]) {
+      expect(
+        source.includes(column),
+        `the care aggregate must not reference "${column}"`,
+      ).toBe(false);
     }
   });
 
@@ -101,7 +124,10 @@ describe("marketing module boundary (issue #53; ADR-003 §8)", () => {
   });
 
   it("the FR-35 export module never references the marketing tables", () => {
-    const source = readFileSync(join("src", "server", "care", "export.ts"), "utf8");
+    const source = readFileSync(
+      join("src", "server", "care", "export.ts"),
+      "utf8",
+    );
     expect(source.includes("marketing_consent_event")).toBe(false);
     expect(source.includes("marketing_suppression")).toBe(false);
   });

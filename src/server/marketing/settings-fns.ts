@@ -1,6 +1,7 @@
 /**
  * `/app/settings` marketing-data consent server functions (SPEC-003 S3,
- * issue #53; FR-12/FR-16; ADR-003 §1/§2/§8).
+ * issue #53; FR-12/FR-16; ADR-003 §1/§2/§8; S4 suggestion selection added
+ * by issue #61, FR-13a).
  *
  * Contract (ADR-003 acceptance condition 2, binding):
  * - While `MARKETING_ENABLED` is absent/false, `getMarketingSettings`
@@ -8,7 +9,8 @@
  *   and `grantMarketingConsent` returns a non-committal no-op WITHOUT any
  *   write. No consent row is written outside the test harness, and the
  *   settings section is not rendered (the route renders the section only
- *   for `enabled: true`).
+ *   for `enabled: true`). S4: no suggestion selection and no care-data
+ *   read happen while the flag is off.
  * - The grant is affirmative, purpose-specific (`marketing_data`), recorded
  *   under the ACTIVE code-constant text version, source `account_settings`.
  *   Re-granting appends another event (append-only audit).
@@ -16,6 +18,12 @@
  *   account the view mints a single-use withdrawal token (pure crypto —
  *   the GET view never mutates anything). The jti is only recorded when the
  *   withdrawal POST is actually applied.
+ * - S4: for a granted account the view also resolves the at-most-one
+ *   allowlisted suggestion ON DEMAND (selection.ts) — account-level,
+ *   generic category/sample only, nothing persisted, fail closed on every
+ *   unknown. Eligibility relies on the `/app` layout gate (session +
+ *   locked-state; #29 revokes locked sessions), the flag and the CURRENT
+ *   consent version; this module imports no billing (ADR-003 §8).
  * - The store fails closed: missing tables or a database error surface as
  *   `unavailable` ("no consent"), never as a consent state, and never
  *   affect the rest of `/app` (acceptance condition 1).
@@ -44,6 +52,8 @@ import {
 } from "./consent-text";
 import { marketingEnabled } from "./flags";
 import { marketingRateLimitedResponse } from "./http-responses";
+import { selectSuggestionForAccount } from "./selection";
+import type { Suggestion } from "./rules";
 import { authSecret, createWithdrawalToken } from "./tokens";
 
 /** The one purpose S3 stores consent for (marketing_email is a later,
@@ -67,6 +77,13 @@ export type MarketingSettingsView =
       consentText: string;
       /** Present only when state is `granted` — the login-free link. */
       withdrawToken?: string;
+      /**
+       * S4 (issue #61): present only when state is `granted` — the
+       * at-most-one allowlisted suggestion (generic category/sample
+       * metadata), or null when no rule matched or selection failed
+       * closed. The flag-off path never reaches selection at all.
+       */
+      suggestion?: Suggestion | null;
     };
 
 /** Session view reused from the auth functions' shape. */
@@ -132,12 +149,19 @@ export const getMarketingSettings = createServerFn({ method: "GET" }).handler(
       userId: session.id,
       purpose: SETTINGS_PURPOSE,
     });
+    // S4 selection (issue #61): fail-closed, on-demand, at most one
+    // generic suggestion. No signal or profile is persisted; the flag-off
+    // path above never reaches this call.
+    const suggestion = await selectSuggestionForAccount({
+      userId: session.id,
+    });
     return {
       enabled: true,
       state: "granted",
       textVersion: MARKETING_CONSENT_TEXT_VERSION,
       consentText: MARKETING_CONSENT_TEXT,
       withdrawToken: token,
+      suggestion,
     };
   },
 );

@@ -1,13 +1,15 @@
 /**
  * /app settings (issue #24; export control added by issue #28; marketing
- * consent control added by issue #53): the account-settings entry point —
- * account email display, password change (atomic credential write + full
- * session revocation), sign-out, sign-out-all (FR-08/FR-11), the JSON data
- * export link (FR-35; `account.export`) and the OPTIONAL marketing-data
- * consent control (FR-12/FR-16), which renders only while
- * `MARKETING_ENABLED` is on (cloud mode); the flag is absent/false by
- * default, so this slice ships inert. Account deletion is a later slice
- * (#31) and is deliberately absent.
+ * consent control added by issue #53; S4 suggestion card added by issue
+ * #61): the account-settings entry point — account email display, password
+ * change (atomic credential write + full session revocation), sign-out,
+ * sign-out-all (FR-08/FR-11), the JSON data export link (FR-35;
+ * `account.export`), the OPTIONAL marketing-data consent control
+ * (FR-12/FR-16) and the OPTIONAL at-most-one product-suggestion card
+ * (FR-13a/FR-15), both of which render only while `MARKETING_ENABLED` is
+ * on (cloud mode) and, for the card, only for a granted account; the flag
+ * is absent/false by default, so these slices ship inert. Account deletion
+ * is a later slice (#31) and is deliberately absent.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -22,6 +24,10 @@ import {
   getMarketingSettings,
   grantMarketingConsent,
 } from "../../server/marketing/settings-fns";
+import {
+  SUGGESTION_CARD_DISCLAIMER,
+  SUGGESTION_CARD_TITLE,
+} from "../../server/marketing/suggestion-copy";
 import { envelopeMessage, Field, Notice, SubmitButton } from "../-auth-ui";
 
 export const Route = createFileRoute("/app/settings")({
@@ -314,6 +320,9 @@ function MarketingConsentSection({
               ? " Consent granted — you can withdraw it at any time."
               : " Currently not allowed."}
           </p>
+          {consented && marketing.suggestion ? (
+            <SuggestionCard suggestion={marketing.suggestion} />
+          ) : null}
           {consented && marketing.withdrawToken ? (
             <div>
               <a
@@ -342,5 +351,44 @@ function MarketingConsentSection({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * The S4 suggestion card (issue #61; FR-13a/FR-15; ADR-003 §6). Rendered
+ * ONLY for an eligible granted account (the flag-on, consented state) and
+ * shows the generic category and sample ONLY — no care label, count,
+ * child nickname or account identifier, and no clinical wording (the copy
+ * is guarded by tests/unit/marketing-suggestion-copy.test.ts).
+ *
+ * Deliberately NO destination link: no vendor destination has been
+ * approved, and FR-14 permits but does not require linking. Adding an
+ * unapproved destination would exceed this slice; the card is purely
+ * informational text, so the payload carries no URL and makes no outbound
+ * request at selection or render (FR-14; AC-08).
+ */
+function SuggestionCard({
+  suggestion,
+}: {
+  suggestion: { ruleId: string; category: string; sample: string };
+}) {
+  return (
+    <div
+      aria-labelledby="suggestion-heading"
+      className="flex max-w-sm flex-col gap-2 rounded-lg border border-[--color-control-line] bg-white p-4"
+    >
+      <h3
+        id="suggestion-heading"
+        className="font-[family-name:var(--font-display)] text-sm font-extrabold text-stone-900"
+      >
+        {SUGGESTION_CARD_TITLE}
+      </h3>
+      <p className="text-sm text-stone-700">
+        <span className="font-semibold">{suggestion.category}</span>
+        {" — "}
+        {suggestion.sample}
+      </p>
+      <p className="text-xs text-stone-500">{SUGGESTION_CARD_DISCLAIMER}</p>
+    </div>
   );
 }

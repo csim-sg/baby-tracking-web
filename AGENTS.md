@@ -81,3 +81,15 @@ export ANT_TEAM_DOCS_PROJECT_PATH='/Users/chrissim/Projects/Docs/02-Architecture
 ## Change Guidance
 
 Keep sheet configuration and print behavior aligned between the interactive preview and printed A4 landscape output. Do not add server persistence, paid account behavior, spreadsheet integrations, or mobile architecture outside an approved requirement and recorded durable context (SPEC-002, ARCH-002, ADR-002, and later issue evidence). Follow ARCH-002's module boundaries: `/` imports no database, auth, billing, or `/app` server module; care services import no Stripe, subscription state, or deployment mode; one PostgreSQL schema and one auth path serve both modes; no native/offline/sync/sharing scope; preserve the committed `/` parity baseline and the ADR-001 styling/print convention.
+
+## Role And Model Dispatch Defaults
+
+The table below is the dispatch default for each role on this repository. It is not proof of what is running: before acting, every agent must verify its own live harness and model, and report a mismatch with the default for its role instead of assuming `--model` metadata took effect.
+
+| Role | Default harness / model |
+|---|---|
+| Architect | Codex / GPT-6.1-Terra |
+| Tech Lead | OpenCode / opencode-go / deepseek-4.1-flash |
+| Builder | ZCode / GLM-5.4 |
+| Reviewer | Codex / GPT-6-Luna |
+| Strategist | Codex / GPT-6.1-Sol |

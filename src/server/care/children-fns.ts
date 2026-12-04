@@ -25,7 +25,7 @@ import { getAuthInstance } from "../auth/instance";
 import { requireCareAccess } from "../billing/entitlement";
 import {
   createChild,
-  deleteChild,
+  deleteChildConfirmed,
   listChildren,
   updateChild,
   type ChildProfileView,
@@ -47,9 +47,12 @@ async function currentUserId(): Promise<string | null> {
   }
 }
 
-/** A well-formed child-profile id (uuid); anything else reads as missing. */
+/** Canonical 8-4-4-4-12 UUID shape; anything else reads as missing (NOT_FOUND). */
 function isChildId(raw: unknown): raw is string {
-  return typeof raw === "string" && /^[0-9a-f-]{36}$/i.test(raw);
+  return (
+    typeof raw === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)
+  );
 }
 
 /** `children.list` (read): the owner's profiles. */
@@ -105,10 +108,11 @@ export const updateChildFn = createServerFn({ method: "POST" })
 
 /**
  * `children.delete` (delete): owned id + explicit confirmation (the exact
- * nickname); foreign id → 404 even when a matching nickname is supplied.
+ * nickname); rejects unknown fields; foreign id → 404 even when a matching
+ * nickname is supplied.
  */
 export const deleteChildFn = createServerFn({ method: "POST" })
-  .validator((d: unknown) => d as { id?: string; confirm?: string })
+  .validator((d: unknown) => d)
   .handler(async ({ data }): Promise<Envelope<{ deleted: true }>> => {
     await guardMutation("app");
     const userId = await currentUserId();
@@ -119,26 +123,17 @@ export const deleteChildFn = createServerFn({ method: "POST" })
     if (denial) {
       return denial;
     }
-    const confirm = typeof data.confirm === "string" ? data.confirm : "";
-    if (!isChildId(data.id)) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return validationError({}, "Invalid child deletion request.");
+    }
+    const record = data as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (key !== "id" && key !== "confirm") {
+        return validationError({}, "Unexpected field in child deletion request.");
+      }
+    }
+    if (!isChildId(record.id)) {
       return notFoundError();
     }
-    const id = data.id;
-    // The confirmation must match the profile's nickname exactly. Resolved
-    // owner-scoped, so a foreign id still reads as NOT_FOUND.
-    const owned = await listChildren(userId);
-    const target = owned.find((child) => child.id === id);
-    if (!target) {
-      return notFoundError();
-    }
-    if (confirm !== target.nickname) {
-      return validationError(
-        {
-          confirm:
-            "Type the nickname exactly to confirm deletion (its logs and entries will be deleted).",
-        },
-        "Type the nickname exactly to confirm deletion.",
-      );
-    }
-    return deleteChild(userId, id);
+    return deleteChildConfirmed(userId, record.id, record.confirm);
   });

@@ -1,19 +1,25 @@
 /**
- * /app settings (issue #24; export control added by issue #28; marketing
- * consent control added by issue #53; S4 suggestion card added by issue
- * #61): the account-settings entry point — account email display, password
- * change (atomic credential write + full session revocation), sign-out,
- * sign-out-all (FR-08/FR-11), the JSON data export link (FR-35;
- * `account.export`), the OPTIONAL marketing-data consent control
- * (FR-12/FR-16) and the OPTIONAL at-most-one product-suggestion card
- * (FR-13a/FR-15), both of which render only while `MARKETING_ENABLED` is
- * on (cloud mode) and, for the card, only for a granted account; the flag
- * is absent/false by default, so these slices ship inert. Account deletion
- * is a later slice (#31) and is deliberately absent.
+ * /app settings (issue #24; export control added by issue #28; account
+ * deletion added by issue #31; marketing consent control added by issue #53;
+ * S4 suggestion card added by issue #61): the account-settings entry point —
+ * account email display, password change (atomic credential write + full
+ * session revocation), sign-out, sign-out-all (FR-08/FR-11), the JSON data
+ * export link (FR-35; `account.export`), re-authenticated immediate account
+ * deletion (FR-10/FR-37; `account.delete`), the OPTIONAL marketing-data
+ * consent control (FR-12/FR-16) and the OPTIONAL at-most-one
+ * product-suggestion card (FR-13a/FR-15), both of which render only while
+ * `MARKETING_ENABLED` is on (cloud mode) and, for the card, only for a
+ * granted account; the flag is absent/false by default, so these slices ship
+ * inert.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
+import {
+  deleteAccountFn,
+  getAccountDeleteContextFn,
+  type AccountDeleteContext,
+} from "../../server/auth/account-delete-fns";
 import {
   getAppGate,
   signOut,
@@ -33,18 +39,19 @@ import { envelopeMessage, Field, Notice, SubmitButton } from "../-auth-ui";
 export const Route = createFileRoute("/app/settings")({
   loader: async () => {
     const gate = await getAppGate();
+    const deleteContext = await getAccountDeleteContextFn();
     // Marketing consent control (issue #53). While MARKETING_ENABLED is
     // absent/false this returns { enabled: false } WITHOUT any session or
     // store read, and the marketing section below is not rendered at all
     // (ADR-003 acceptance condition 2: inert before activation).
     const marketing = await getMarketingSettings();
-    return { gate, marketing };
+    return { gate, deleteContext, marketing };
   },
   component: SettingsPage,
 });
 
 function SettingsPage() {
-  const { gate, marketing } = Route.useLoaderData();
+  const { gate, deleteContext, marketing } = Route.useLoaderData();
   const session = gate.kind === "ok" ? gate.session : null;
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -239,7 +246,128 @@ function SettingsPage() {
           “Sign out everywhere” revokes every session on every device.
         </p>
       </section>
+
+      {deleteContext && <DeleteAccountSection context={deleteContext} />}
     </div>
+  );
+}
+
+/**
+ * Re-authenticated immediate account deletion section (issue #31;
+ * FR-10/FR-11/FR-37; AC-12/AC-14).
+ *
+ * Requires typing "DELETE" and recent re-authentication (either a password
+ * entered here or a session authenticated within the previous 15 minutes).
+ * In cloud mode, any non-terminal Stripe subscription is cancelled first and
+ * cancellation failure aborts with zero local deletion; in self-host mode,
+ * deletion runs locally with no Stripe requirement and warns that operator-
+ * held backups are not reached.
+ */
+function DeleteAccountSection({ context }: { context: AccountDeleteContext }) {
+  const [confirm, setConfirm] = useState("");
+  const [password, setPassword] = useState("");
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function onDeleteAccount(event: React.FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setFields({});
+    setMessage(null);
+    try {
+      const payload: { confirm: string; password?: string } = { confirm };
+      if (password.length > 0) {
+        payload.password = password;
+      }
+      const result = await deleteAccountFn({ data: payload });
+      if (result.ok) {
+        // Full-document navigation to `/` after server-side deletion and
+        // cookie clearing (FR-03/FR-10).
+        window.location.assign("/");
+        return;
+      }
+      setFields(result.error.fields ?? {});
+      setMessage(result.error.message);
+    } catch (error) {
+      setMessage(
+        envelopeMessage(error, "Could not delete your account. Try again."),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="delete-account-heading"
+      className="flex flex-col gap-4 rounded-lg border border-red-200 bg-red-50/40 p-5"
+    >
+      <h2
+        id="delete-account-heading"
+        className="font-[family-name:var(--font-display)] text-lg font-extrabold text-red-900"
+      >
+        Delete account
+      </h2>
+      <p className="text-sm text-stone-700">
+        Permanently delete your account, child profiles, templates, day logs,
+        care entries, and active sessions immediately. This cannot be undone.
+      </p>
+      {context.isSelfHost ? (
+        <p className="text-xs text-stone-600">
+          Self-host notice: deleting your account removes primary database rows
+          immediately, but cannot reach backups controlled by your self-host
+          operator.
+        </p>
+      ) : (
+        <p className="text-xs text-stone-600">
+          {context.hasNonTerminalSubscription
+            ? "Your active subscription will be cancelled first; if cancellation fails, no account data is deleted. "
+            : ""}
+          Weekly cloud backups remain stored in Singapore for 14 days.
+        </p>
+      )}
+      <form
+        onSubmit={onDeleteAccount}
+        className="flex max-w-sm flex-col gap-4"
+        noValidate
+      >
+        <Field
+          label='Type "DELETE" to confirm'
+          name="delete-account-confirm"
+          type="text"
+          value={confirm}
+          onChange={setConfirm}
+          error={fields.confirm}
+          autoComplete="off"
+          required
+        />
+        <Field
+          label={
+            context.recentlyAuthenticated
+              ? "Current password (optional — signed in within 15 minutes)"
+              : "Current password (required)"
+          }
+          name="delete-account-password"
+          type="password"
+          value={password}
+          onChange={setPassword}
+          error={fields.password}
+          autoComplete="current-password"
+          required={!context.recentlyAuthenticated}
+        />
+        {message && <Notice tone="error">{message}</Notice>}
+        <div>
+          <button
+            type="submit"
+            disabled={pending}
+            className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+          >
+            {pending ? "Deleting account…" : "Delete account permanently"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

@@ -7,9 +7,9 @@
  * status-based. These tests render the shared frame with the real content
  * module (react-dom/server) and assert, for S1b (issue #57 AC-S1b-1..10):
  *
- * - AC-S1b-1 every deck row renders exactly once, byte-identically, on its
- *   page — including the corrected TE-03 — and no paraphrased/duplicated
- *   section remains;
+ * - AC-S1b-1 every deck row the copy correction keeps renders exactly
+ *   once, byte-identically, on its page — including the corrected TE-03 —
+ *   and no paraphrased/duplicated section remains;
  * - AC-S1b-3 the provenance map covers every rendered string; approved
  *   rows cite the unchanged SPEC-003 source IDs; the strategist-draft
  *   row-ID set is FROZEN (explicit allowlist, not a blanket exemption);
@@ -26,6 +26,11 @@
  * - AC-S1a structural guardrails remain: four routes, one h1, landmarks,
  *   `/` unchanged, import boundaries, digital-gate enumeration, GTM
  *   cloud-`/`-only.
+ *
+ * The Strategist copy correction (issue #57 comment 7415326499) is applied
+ * on top of the deck and pinned by its own describe block: the replaced
+ * price rows, the deleted rows (no replacement text), the trimmed SU-02 and
+ * the retained PV-10. The frozen allowlists and map counts follow from it.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,6 +58,7 @@ import {
   type PublicPagePath,
 } from "../../src/routes/-public-content";
 import { PublicPageFrame } from "../../src/routes/-public-frame";
+import { marketingEnabled } from "../../src/server/marketing/flags";
 
 const ROUTE_DIR = join("src", "routes");
 
@@ -163,7 +169,7 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
 
   it("sample exact deck sentences render (served-build grep anchors)", () => {
     expect(stripHtml(renderPage("/pricing"))).toContain(
-      "Toddlebook Cloud costs SGD 5 per month. SGD 5 per month is the final amount you pay.",
+      "Initial launch price: SGD 5/month.",
     );
     expect(stripHtml(renderPage("/pricing"))).toContain(
       "The subscription pays for the convenience of having Toddlebook hosted and operated for you.",
@@ -181,7 +187,7 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
       "Nothing in these terms excludes or limits liability, warranties or remedies that cannot lawfully be excluded or limited.",
     );
     expect(stripHtml(renderPage("/support"))).toContain(
-      "Use product support for help with Toddlebook, access problems, export during the retention period, or questions and requests about your information.",
+      "Use product support for help with Toddlebook, access problems, or questions and requests about your information.",
     );
   });
 
@@ -239,6 +245,130 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Strategist copy correction (issue #57 comment 7415326499)           */
+/* ------------------------------------------------------------------ */
+
+/** Deck rows the correction deletes, with no replacement text. */
+const REMOVED_ROW_IDS = [
+  "PV-09",
+  "PV-11",
+  "PV-12",
+  "PV-13",
+  "PV-14",
+  "PV-15",
+  "PV-16",
+  "PV-17",
+  "PV-18",
+  "PV-19",
+  "PV-20",
+  "PV-21",
+  "PV-22",
+  "PV-25",
+  "PV-26",
+  "PV-27",
+  "TE-14",
+  "TE-15",
+  "TE-16",
+  "TE-21",
+];
+
+/**
+ * Distinctive phrases of the deleted and replaced rows. None may return
+ * as claim, heading or meta text. PV-25's sentence is not listed: TE-13
+ * keeps it (only the /privacy row is asserted gone below).
+ */
+const REMOVED_PHRASES = [
+  "final amount you pay",
+  "cloud-only, optional feature",
+  "explicit opt-in",
+  "routine labels matching diaper",
+  "at least three distinct log dates",
+  "At most one suggestion will appear",
+  "washable changing mat",
+  "poop entries are outside this initial scope",
+  "Product vendors receive no user-level care data",
+  "does not send vendors your identity",
+  "not medical advice or an assurance that a product is safe",
+  "Marketing email is not part of the initial scope",
+  "withdraw consent and stop future suggestion selection",
+  "policies require separate, optional choices",
+  "support can help you export your data",
+  "Resubscribing before deletion restores access",
+  "Contact support about export",
+  "choices are separate and optional",
+  "export during the retention period",
+];
+
+describe("Strategist copy correction (issue #57 comment 7415326499)", () => {
+  it("PR-01 and TE-09 carry the exact replacement price sentence", () => {
+    const launchPrice = "Initial launch price: SGD 5/month.";
+    const pricing = findClaim("/pricing", "PR-01")!;
+    const terms = findClaim("/terms", "TE-09")!;
+    expect(claimText(pricing)).toBe(launchPrice);
+    expect(claimText(terms)).toBe(launchPrice);
+    expect(terms.segments).toBe(pricing.segments);
+    expect(new Set([pricing.source, terms.source])).toEqual(
+      new Set(["SPEC-003 FR-02 (price, self-host parity)"]),
+    );
+    expect(stripHtml(renderPage("/pricing"))).toContain(launchPrice);
+    expect(stripHtml(renderPage("/terms"))).toContain(launchPrice);
+    // The overstated permanence/total-charge promise must not return.
+    for (const path of PUBLIC_PAGE_PATHS) {
+      expect(stripHtml(renderPage(path))).not.toContain(
+        "final amount you pay",
+      );
+    }
+  });
+
+  it("SU-02 drops only the export purpose", () => {
+    expect(claimText(findClaim("/support", "SU-02")!)).toBe(
+      "Use product support for help with Toddlebook, access problems, or questions and requests about your information.",
+    );
+    expect(findClaim("/support", "SU-02")!.source).toBe(STRATEGIST_DRAFT);
+    expect(stripHtml(renderPage("/support"))).not.toContain(
+      "export during the retention period",
+    );
+  });
+
+  it("the deleted rows are gone and their phrases render nowhere", () => {
+    const ids = collectClaimSourceMap().map((row) => row.id);
+    expect(ids.filter((id) => REMOVED_ROW_IDS.includes(id))).toEqual([]);
+    const moduleText = JSON.stringify(PUBLIC_PAGES);
+    for (const phrase of REMOVED_PHRASES) {
+      expect(moduleText, `deleted phrase still in the module: ${phrase}`)
+        .not.toContain(phrase);
+      for (const path of PUBLIC_PAGE_PATHS) {
+        expect(
+          stripHtml(renderPage(path)),
+          `deleted phrase renders on ${path}: ${phrase}`,
+        ).not.toContain(phrase);
+      }
+    }
+    // PV-25 shared TE-13's sentence: only the /privacy row is gone.
+    expect(findClaim("/privacy", "PV-25")).toBeUndefined();
+    expect(stripHtml(renderPage("/privacy"))).not.toContain(
+      "A locked account's data is retained for two calendar months after access ends, then deleted.",
+    );
+  });
+
+  it("PV-10 is kept alone in its section and matches the flag-off release state", () => {
+    expect(claimText(findClaim("/privacy", "PV-10")!)).toBe(
+      "Product suggestions are not currently enabled.",
+    );
+    const section = PUBLIC_PAGES["/privacy"].sections.find(
+      (candidate) => candidate.heading.id === "PV-S3",
+    );
+    expect(section?.claims?.map((claim) => claim.id)).toEqual(["PV-10"]);
+    // PV-10 is a present-tense release fact: true only while the marketing
+    // release flag is off, which is the default in every mode. Recheck it
+    // immediately before publication.
+    expect(marketingEnabled({ DEPLOYMENT_MODE: "cloud" })).toBe(false);
+    expect(marketingEnabled({ DEPLOYMENT_MODE: "selfhost" })).toBe(false);
+    expect(marketingEnabled({})).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* AC-S1b-3: provenance map                                            */
 /* ------------------------------------------------------------------ */
 
@@ -266,7 +396,7 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "PR-S2",
   "PR-S3",
   "PR-S4",
-  // /privacy (deck D rows + editorial)
+  // /privacy (deck D rows kept by the copy correction + editorial)
   "PV-01",
   "PV-02",
   "PV-03",
@@ -276,16 +406,6 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "PV-07",
   "PV-08",
   "PV-10",
-  "PV-11",
-  "PV-12",
-  "PV-13",
-  "PV-14",
-  "PV-15",
-  "PV-16",
-  "PV-18",
-  "PV-19",
-  "PV-20",
-  "PV-21",
   "PV-28",
   "PV-29",
   "PV-30",
@@ -306,7 +426,7 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "PV-S6",
   "PV-S7",
   "PV-S8",
-  // /terms (deck D rows + editorial)
+  // /terms (deck D rows kept by the copy correction + editorial)
   "TE-01",
   "TE-02",
   "TE-03",
@@ -316,7 +436,6 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "TE-07",
   "TE-08",
   "TE-10",
-  "TE-16",
   "TE-17",
   "TE-19",
   "TE-20",
@@ -365,14 +484,8 @@ const EXPECTED_APPROVED_ROW_IDS = [
   "PR-03",
   "PR-05",
   "PR-06",
-  "PV-09",
-  "PV-17",
-  "PV-22",
   "PV-23",
   "PV-24",
-  "PV-25",
-  "PV-26",
-  "PV-27",
   "SU-01",
   "SU-03",
   "SU-05",
@@ -380,10 +493,7 @@ const EXPECTED_APPROVED_ROW_IDS = [
   "TE-11",
   "TE-12",
   "TE-13",
-  "TE-14",
-  "TE-15",
   "TE-18",
-  "TE-21",
 ];
 
 describe("AC-S1b-3: provenance map is complete and constrained", () => {
@@ -401,7 +511,17 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
 
   it("every row carries a valid status and matching source class", () => {
     const rows = collectClaimSourceMap();
-    expect(rows.length).toBe(139);
+    // 139 at the S1b head, minus the 20 rows the copy correction deleted.
+    expect(rows.length).toBe(119);
+    const byStatus = rows.reduce<Record<string, number>>((counts, row) => {
+      counts[row.status] = (counts[row.status] ?? 0) + 1;
+      return counts;
+    }, {});
+    expect(byStatus).toEqual({ approved: 16, draft: 95, pending: 8 });
+    // No row cites C (FR-08 + FR-11) or M (FR-12 + FR-14) any more.
+    expect(
+      rows.filter((row) => /FR-08 \+ FR-11|FR-12 \+ FR-14/.test(row.source)),
+    ).toEqual([]);
     for (const row of rows) {
       if (row.status === "approved") {
         expect(
@@ -485,9 +605,6 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
       ["/terms", "TE-18", "/support", "SU-05"],
       ["/privacy", "PV-23", "/terms", "TE-11"],
       ["/privacy", "PV-24", "/terms", "TE-12"],
-      ["/privacy", "PV-25", "/terms", "TE-13"],
-      ["/privacy", "PV-26", "/terms", "TE-14"],
-      ["/privacy", "PV-27", "/terms", "TE-15"],
     ];
     for (const [pageA, idA, pageB, idB] of pairs) {
       expect(findClaim(pageA, idA)!.segments).toBe(
@@ -496,12 +613,22 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
     }
   });
 
-  it("approved lifecycle/refund rows keep their FR-04/FR-05 substance", () => {
+  it("approved price/refund rows read the corrected deck text and the retained lifecycle rows keep theirs", () => {
+    // Corrected price sentence (FR-02) and the unchanged refund sentence.
     expect(claimText(findClaim("/terms", "TE-09")!)).toBe(
-      "Toddlebook Cloud costs SGD 5 per month. SGD 5 per month is the final amount you pay.",
+      "Initial launch price: SGD 5/month.",
     );
     expect(claimText(findClaim("/support", "SU-05")!)).toBe(
       "Refund requests are considered case by case. A refund is not guaranteed, and no response time is promised.",
+    );
+    // PV-23, PV-24 and TE-11–TE-13 are not deleted by the correction: they
+    // keep their exact FR-05 text. Publishing them still needs matching
+    // implemented behaviour and deployment evidence (S8).
+    expect(claimText(findClaim("/privacy", "PV-23")!)).toBe(
+      "You can cancel at any time. Cancellation takes effect at the end of the paid period.",
+    );
+    expect(claimText(findClaim("/privacy", "PV-24")!)).toBe(
+      "If a payment fails, full access continues for seven days. After that grace period, sign-in is locked.",
     );
     expect(claimText(findClaim("/terms", "TE-13")!)).toBe(
       "A locked account's data is retained for two calendar months after access ends, then deleted.",
@@ -634,6 +761,7 @@ describe("AC-S1b-6: banned-claim scan", () => {
     [/certif/i, "certification claim"],
     [/\bDPO\b/, "compliance role claim"],
     [/\btax(?:es|ation)?\b/i, "tax statement"],
+    [/\bGST\b|\bVAT\b/i, "tax statement"],
     [/\bbackup\b/i, "backup claim"],
     [/\bRPO\b/, "recovery-point claim"],
     [/\bregion/i, "processing-location claim"],
@@ -693,20 +821,17 @@ describe("AC-S1b-6: banned-claim scan", () => {
     }
   });
 
-  it("availability language stays conditional (PV-10 present-tense fact kept)", () => {
-    expect(claimText(findClaim("/privacy", "PV-10")!)).toBe(
-      "Product suggestions are not currently enabled.",
-    );
-    expect(claimText(findClaim("/privacy", "PV-11")!)).toContain(
-      "If enabled after review",
-    );
-    expect(claimText(findClaim("/privacy", "PV-21")!)).toContain(
-      "When the feature is enabled",
-    );
-    // No claim that analytics is currently absent/consent-gated/off-by-default.
-    expect(claimText(findClaim("/privacy", "PV-22")!)).toBe(
-      "The analytics and marketing-data policies require separate, optional choices. Neither choice is a condition of using Toddlebook.",
-    );
+  it("no marketing-data or analytics choice claim remains (PV-10 is the only one)", () => {
+    // PV-09 and PV-11–PV-22 are deleted, so no separate-choice, opt-in,
+    // withdrawal, processing or vendor-handling claim may render on
+    // /privacy. PV-10 is the single retained marketing-data sentence.
+    expect(
+      pageClaims("/privacy")
+        .map(claimText)
+        .filter((sentence) =>
+          /marketing|analytics|suggestion|opt-in|vendor/i.test(sentence),
+        ),
+    ).toEqual(["Product suggestions are not currently enabled."]);
   });
 });
 
@@ -795,6 +920,17 @@ describe("AC-S1b-4: localized factual pending slots", () => {
     expect(section?.claims ?? []).toEqual([]);
     expect(section?.pendingSlots?.map((slot) => slot.id)).toEqual([
       "pending-fr07-processor-facts",
+    ]);
+  });
+
+  it("the 'Analytics is a separate choice' section stays slot-only", () => {
+    // PV-22 is deleted; the slot is the section's only content.
+    const section = PUBLIC_PAGES["/privacy"].sections.find(
+      (candidate) => candidate.heading.id === "PV-S4",
+    );
+    expect(section?.claims ?? []).toEqual([]);
+    expect(section?.pendingSlots?.map((slot) => slot.id)).toEqual([
+      "pending-s2-analytics-copy",
     ]);
   });
 

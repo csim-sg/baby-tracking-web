@@ -4,6 +4,19 @@
  * complete Strategist-authored four-page deck (issue #57 comment
  * 7272183778) plus its TE-03 correction (comment 7272466337).
  *
+ * Strategist copy correction (issue #57 comment 7415326499) is applied on
+ * top of the deck. It is row-keyed; no other row is rewritten:
+ * - PR-01 and TE-09 read "Initial launch price: SGD 5/month." No GST or
+ *   tax wording is added.
+ * - PV-09, PV-11–PV-22, PV-25, PV-26, PV-27, TE-14, TE-15, TE-16 and TE-21
+ *   are deleted with no replacement text.
+ * - SU-02 no longer lists "export during the retention period".
+ * - PV-10 is kept: it is true while the MARKETING_ENABLED release flag is
+ *   off (its default). It is a present-tense release fact, so it must be
+ *   rechecked immediately before publication.
+ * - PV-23, PV-24 and TE-11–TE-13 are kept unchanged. Publishing them still
+ *   requires matching implemented behaviour and deployment evidence.
+ *
  * Provenance rules (SPEC-003 @ docs commit 8321db2, "Content authorship
  * and provenance"):
  *
@@ -44,6 +57,8 @@ export type PublicPagePath = (typeof PUBLIC_PAGE_PATHS)[number];
 /**
  * Approved source citations (SPEC-003, founder-approved 29 Nov 2026).
  * The deck maps rows to these via the shorthands P2/P3/P4/P5/P6/C/M.
+ * No row currently cites C or M: the Strategist copy correction removed
+ * every row that did. Both stay in the allowlist.
  */
 export const SOURCE_IDS = [
   "SPEC-003 FR-02 (price, self-host parity)",
@@ -225,14 +240,18 @@ export const FOOTER_MERCHANT_CLAIM: Claim = text(
 /* Shared approved-sentence constants                                  */
 /*                                                                    */
 /* The deck repeats approved FR-02/FR-04/FR-05 sentences byte-identically */
-/* across pages (PR-01=TE-09, PR-06=TE-18=SU-05, PV-23..27=TE-11..15).  */
-/* Each repetition cites the same approved source and shares ONE constant */
-/* so the wording cannot drift.                                        */
+/* across pages (PR-01=TE-09, PR-06=TE-18=SU-05, PV-23=TE-11,             */
+/* PV-24=TE-12). Each repetition cites the same approved source and       */
+/* shares ONE constant so the wording cannot drift.                       */
 /* ------------------------------------------------------------------ */
 
-/** P2 — deck rows PR-01 and TE-09. */
+/**
+ * P2 — deck rows PR-01 and TE-09, as replaced by the Strategist copy
+ * correction (issue #57 comment 7415326499). The earlier "final amount
+ * you pay" sentence overstated permanence and total charge.
+ */
 const PRICE_CLAIM_SEGMENTS: ClaimSegment[] = [
-  t("Toddlebook Cloud costs SGD 5 per month. SGD 5 per month is the final amount you pay."),
+  t("Initial launch price: SGD 5/month."),
 ];
 
 /** P4 — deck rows PR-06, TE-18 and SU-05. */
@@ -250,19 +269,13 @@ const GRACE_CLAIM_SEGMENTS: ClaimSegment[] = [
   t("If a payment fails, full access continues for seven days. After that grace period, sign-in is locked."),
 ];
 
-/** P5 — deck rows PV-25 and TE-13. */
+/**
+ * P5 — deck row TE-13. Its /privacy twin PV-25 was deleted by the
+ * Strategist copy correction, which leaves `pending-fr07-retention-details`
+ * in place instead.
+ */
 const RETENTION_CLAIM_SEGMENTS: ClaimSegment[] = [
   t("A locked account's data is retained for two calendar months after access ends, then deleted."),
-];
-
-/** P5 — deck rows PV-26 and TE-14. */
-const EXPORT_CLAIM_SEGMENTS: ClaimSegment[] = [
-  t("During that retention period, support can help you export your data."),
-];
-
-/** P5 — deck rows PV-27 and TE-15. */
-const RESUBSCRIBE_CLAIM_SEGMENTS: ClaimSegment[] = [
-  t("Resubscribing before deletion restores access and cancels the scheduled deletion."),
 ];
 
 const P2: Provenance = "SPEC-003 FR-02 (price, self-host parity)";
@@ -271,9 +284,6 @@ const P4: Provenance =
 const P5: Provenance =
   "SPEC-003 FR-05 (access policy; Constraints: Access policy)";
 const P6: Provenance = "SPEC-003 FR-06 (support addresses, no Discord)";
-const C: Provenance = "SPEC-003 FR-08 + FR-11 (consent separation as policy)";
-const M: Provenance =
-  "SPEC-003 FR-12 + FR-14 (marketing-data optionality; Constraints: Marketing)";
 
 /* ------------------------------------------------------------------ */
 /* /pricing                                                            */
@@ -442,63 +452,10 @@ export const PRIVACY_PAGE: PublicPage = {
     {
       heading: { id: "PV-S3", source: D, text: "Optional marketing-data use" },
       claims: [
-        text(
-          "PV-09",
-          M,
-          "Marketing-data use is a cloud-only, optional feature, off by default and never required to use Toddlebook.",
-        ),
+        // PV-09 and PV-11–PV-21 are deleted by the Strategist copy
+        // correction, with no replacement. PV-10 stays: it is true while
+        // MARKETING_ENABLED is off. Recheck it right before publication.
         text("PV-10", D, "Product suggestions are not currently enabled."),
-        text(
-          "PV-11",
-          D,
-          "If enabled after review, suggestions will require your explicit opt-in before the covered care data is used.",
-        ),
-        text(
-          "PV-12",
-          D,
-          "The approved initial scope uses only routine labels matching diaper, formula, breastfeeding, food or sleep, together with their log dates.",
-        ),
-        text(
-          "PV-13",
-          D,
-          "A label qualifies only if it appears on at least three distinct log dates in the preceding 14 days.",
-        ),
-        text(
-          "PV-14",
-          D,
-          "At most one suggestion will appear in account settings, using the fixed order diaper, formula, breastfeeding, food, then sleep.",
-        ),
-        text(
-          "PV-15",
-          D,
-          "The corresponding examples are a washable changing mat, a bottle drying rack, a nursing pillow, a silicone suction plate and a cot sheet set.",
-        ),
-        text(
-          "PV-16",
-          D,
-          "Notes, values, child nicknames, medical labels, symptom or illness labels, and poop entries are outside this initial scope.",
-        ),
-        text(
-          "PV-17",
-          M,
-          "Antpolis selects suggestions internally. Product vendors receive no user-level care data.",
-        ),
-        text(
-          "PV-18",
-          D,
-          "The approved initial scope does not send vendors your identity, consent status or an individualized profile, and does not store a derived suggestion profile.",
-        ),
-        text(
-          "PV-19",
-          D,
-          "These suggestions are informational, not medical advice or an assurance that a product is safe or suitable for your child.",
-        ),
-        text("PV-20", D, "Marketing email is not part of the initial scope."),
-        text(
-          "PV-21",
-          D,
-          "When the feature is enabled, you must be able to withdraw consent and stop future suggestion selection without losing ordinary product access, including when you cannot sign in.",
-        ),
       ],
     },
     {
@@ -507,13 +464,8 @@ export const PRIVACY_PAGE: PublicPage = {
         source: D,
         text: "Analytics is a separate choice",
       },
-      claims: [
-        text(
-          "PV-22",
-          C,
-          "The analytics and marketing-data policies require separate, optional choices. Neither choice is a condition of using Toddlebook.",
-        ),
-      ],
+      // PV-22 is deleted by the Strategist copy correction. Do not replace
+      // it with implementation-status wording; the slot below stays.
       pendingSlots: [
         {
           id: "pending-s2-analytics-copy",
@@ -528,12 +480,12 @@ export const PRIVACY_PAGE: PublicPage = {
         source: D,
         text: "Cancellation, access and retention",
       },
+      // PV-25 is deleted with no replacement (the retention slot below
+      // stays). PV-26 and PV-27 go until #64 and #65 are implemented and
+      // verified.
       claims: [
         { id: "PV-23", source: P5, segments: CANCEL_CLAIM_SEGMENTS },
         { id: "PV-24", source: P5, segments: GRACE_CLAIM_SEGMENTS },
-        { id: "PV-25", source: P5, segments: RETENTION_CLAIM_SEGMENTS },
-        { id: "PV-26", source: P5, segments: EXPORT_CLAIM_SEGMENTS },
-        { id: "PV-27", source: P5, segments: RESUBSCRIBE_CLAIM_SEGMENTS },
         text(
           "PV-28",
           D,
@@ -722,15 +674,11 @@ export const TERMS_PAGE: PublicPage = {
         source: D,
         text: "Retention, export and resubscription",
       },
+      // TE-14 and TE-16 (support export) are deleted until #64 is
+      // implemented and verified; TE-15 (resubscription restoration) until
+      // #65 is.
       claims: [
         { id: "TE-13", source: P5, segments: RETENTION_CLAIM_SEGMENTS },
-        { id: "TE-14", source: P5, segments: EXPORT_CLAIM_SEGMENTS },
-        { id: "TE-15", source: P5, segments: RESUBSCRIBE_CLAIM_SEGMENTS },
-        text(
-          "TE-16",
-          D,
-          "Contact support about export while the retention period is still open.",
-        ),
         linked(
           "TE-17",
           D,
@@ -762,12 +710,9 @@ export const TERMS_PAGE: PublicPage = {
         source: D,
         text: "Optional choices and third-party products",
       },
+      // TE-21 is deleted while #63 and the deployment evidence stay
+      // unresolved.
       claims: [
-        text(
-          "TE-21",
-          C,
-          "Analytics and marketing-data choices are separate and optional; neither is a condition of using Toddlebook.",
-        ),
         text(
           "TE-22",
           D,
@@ -856,10 +801,13 @@ export const SUPPORT_PAGE: PublicPage = {
       },
       claims: [
         text("SU-01", P6, "Product support: support@antpolis.com"),
+        // SU-02 as corrected by the Strategist (issue #57 comment
+        // 7415326499): "export during the retention period" is removed
+        // from the listed support purposes until #64 is implemented.
         text(
           "SU-02",
           D,
-          "Use product support for help with Toddlebook, access problems, export during the retention period, or questions and requests about your information.",
+          "Use product support for help with Toddlebook, access problems, or questions and requests about your information.",
         ),
       ],
     },

@@ -1,7 +1,8 @@
 /**
  * /privacy — public privacy disclosure (SPEC-003 S1a/S1b, issue #57).
- * Copy is the Strategist-authored S1b privacy notice (rows PV-01–PV-35
- * plus editorial IDs), provenance-mapped in -public-content.ts. The four
+ * Copy is the Strategist-authored S1b privacy notice as corrected on #57
+ * (rows PV-01–PV-08, PV-10, PV-23, PV-24 and PV-28–PV-35 plus editorial
+ * IDs), provenance-mapped in -public-content.ts. The four
  * localized factual slots (service inventory, analytics copy, retention
  * details, processor facts) render here as visible tripwires — S8 must
  * reject any page that still carries one. Free-surface route: no digital

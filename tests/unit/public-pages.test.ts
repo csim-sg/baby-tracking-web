@@ -27,10 +27,12 @@
  *   `/` unchanged, import boundaries, digital-gate enumeration, GTM
  *   cloud-`/`-only.
  *
- * The Strategist copy correction (issue #57 comment 7415326499) is applied
- * on top of the deck and pinned by its own describe block: the replaced
- * price rows, the deleted rows (no replacement text), the trimmed SU-02 and
- * the retained PV-10. The frozen allowlists and map counts follow from it.
+ * The Strategist copy correction (issue #57 comment 7415326499) and its
+ * superseding section-text correction (comment 7415926380) are applied on
+ * top of the deck and pinned by their own describe block: the replaced
+ * price rows, the deleted rows (no replacement text), the renamed section
+ * headings, the trimmed SU-02 and the retained PV-10. The frozen allowlists
+ * and map counts follow from them.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -245,10 +247,13 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Strategist copy correction (issue #57 comment 7415326499)           */
+/* Strategist copy corrections (#57 comments 7415326499, 7415926380)  */
 /* ------------------------------------------------------------------ */
 
-/** Deck rows the correction deletes, with no replacement text. */
+/**
+ * Deck rows the corrections delete, with no replacement text: the first 20
+ * by comment 7415326499, PV-28 and TE-17 by comment 7415926380.
+ */
 const REMOVED_ROW_IDS = [
   "PV-09",
   "PV-11",
@@ -270,6 +275,8 @@ const REMOVED_ROW_IDS = [
   "TE-15",
   "TE-16",
   "TE-21",
+  "PV-28",
+  "TE-17",
 ];
 
 /**
@@ -297,9 +304,29 @@ const REMOVED_PHRASES = [
   "Contact support about export",
   "choices are separate and optional",
   "export during the retention period",
+  "The two-calendar-month account policy does not establish",
+  "separate details about recovery copies",
+  "Analytics is a separate choice",
 ];
 
-describe("Strategist copy correction (issue #57 comment 7415326499)", () => {
+/**
+ * Section headings replaced by comment 7415926380: [page, heading ID,
+ * superseded text, exact new text]. The IDs are stable; only the text
+ * changes, and the superseded text must not be any section's heading.
+ */
+const RENAMED_HEADINGS: [PublicPagePath, string, string, string][] = [
+  ["/privacy", "PV-S3", "Optional marketing-data use", "Product suggestions"],
+  ["/privacy", "PV-S4", "Analytics is a separate choice", "Analytics"],
+  ["/terms", "TE-S5", "Retention, export and resubscription", "Account retention"],
+  [
+    "/terms",
+    "TE-S7",
+    "Optional choices and third-party products",
+    "Product suggestions and third-party purchases",
+  ],
+];
+
+describe("Strategist copy corrections (issue #57 comments 7415326499, 7415926380)", () => {
   it("PR-01 and TE-09 carry the exact replacement price sentence", () => {
     const launchPrice = "Initial launch price: SGD 5/month.";
     const pricing = findClaim("/pricing", "PR-01")!;
@@ -366,6 +393,42 @@ describe("Strategist copy correction (issue #57 comment 7415326499)", () => {
     expect(marketingEnabled({ DEPLOYMENT_MODE: "selfhost" })).toBe(false);
     expect(marketingEnabled({})).toBe(false);
   });
+
+  it("the superseding correction renames four headings and keeps their rows", () => {
+    const headingTexts = PUBLIC_PAGE_PATHS.flatMap((path) =>
+      PUBLIC_PAGES[path].sections.map((section) => section.heading.text),
+    );
+    for (const [path, id, oldText, newText] of RENAMED_HEADINGS) {
+      // Stable ID and strategist-draft provenance under the exact new text;
+      // the superseded text is no section's heading any more.
+      const heading = PUBLIC_PAGES[path].sections.find(
+        (section) => section.heading.id === id,
+      )?.heading;
+      expect(heading?.id, id).toBe(id);
+      expect(heading?.source, id).toBe(STRATEGIST_DRAFT);
+      expect(heading?.text, id).toBe(newText);
+      expect(
+        headingTexts,
+        `superseded heading still in use: ${oldText}`,
+      ).not.toContain(oldText);
+    }
+    // Rows the comment says to keep, byte-identical.
+    expect(claimText(findClaim("/terms", "TE-13")!)).toBe(
+      "A locked account's data is retained for two calendar months after access ends, then deleted.",
+    );
+    expect(claimText(findClaim("/terms", "TE-22")!)).toBe(
+      "Any product suggestion is informational, not medical advice or an assurance of safety or suitability for a child.",
+    );
+    expect(claimText(findClaim("/terms", "TE-23")!)).toBe(
+      "A purchase from a third-party seller is a separate transaction with that seller.",
+    );
+    // TE-17 carried one of /terms's two Privacy links; TE-02 keeps the other.
+    expect(
+      findClaim("/terms", "TE-02")!.segments.some(
+        (segment) => segment.kind === "link" && segment.target === "/privacy",
+      ),
+    ).toBe(true);
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -406,7 +469,6 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "PV-07",
   "PV-08",
   "PV-10",
-  "PV-28",
   "PV-29",
   "PV-30",
   "PV-31",
@@ -436,7 +498,6 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "TE-07",
   "TE-08",
   "TE-10",
-  "TE-17",
   "TE-19",
   "TE-20",
   "TE-22",
@@ -511,13 +572,14 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
 
   it("every row carries a valid status and matching source class", () => {
     const rows = collectClaimSourceMap();
-    // 139 at the S1b head, minus the 20 rows the copy correction deleted.
-    expect(rows.length).toBe(119);
+    // 139 at the S1b head, minus 20 rows deleted by comment 7415326499 and
+    // 2 more (PV-28, TE-17) by comment 7415926380.
+    expect(rows.length).toBe(117);
     const byStatus = rows.reduce<Record<string, number>>((counts, row) => {
       counts[row.status] = (counts[row.status] ?? 0) + 1;
       return counts;
     }, {});
-    expect(byStatus).toEqual({ approved: 16, draft: 95, pending: 8 });
+    expect(byStatus).toEqual({ approved: 16, draft: 93, pending: 8 });
     // No row cites C (FR-08 + FR-11) or M (FR-12 + FR-14) any more.
     expect(
       rows.filter((row) => /FR-08 \+ FR-11|FR-12 \+ FR-14/.test(row.source)),
@@ -692,7 +754,7 @@ describe("AC-S1b-7: inline links are typed, internal and contained", () => {
     expect(pricing).toContain('href="/privacy"'); // PR-08
     const terms = renderPage("/terms");
     expect(terms).toContain('href="/pricing"'); // TE-02, TE-10
-    expect(terms).toContain('href="/privacy"'); // TE-02, TE-17
+    expect(terms).toContain('href="/privacy"'); // TE-02 (TE-17 is deleted)
     expect(terms).toContain('href="/support"'); // TE-28
     expect(renderPage("/privacy")).toContain('href="/support"'); // PV-33
   });
@@ -923,7 +985,7 @@ describe("AC-S1b-4: localized factual pending slots", () => {
     ]);
   });
 
-  it("the 'Analytics is a separate choice' section stays slot-only", () => {
+  it("the 'Analytics' section stays slot-only", () => {
     // PV-22 is deleted; the slot is the section's only content.
     const section = PUBLIC_PAGES["/privacy"].sections.find(
       (candidate) => candidate.heading.id === "PV-S4",

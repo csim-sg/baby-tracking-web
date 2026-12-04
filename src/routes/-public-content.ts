@@ -17,6 +17,14 @@
  * - PV-23, PV-24 and TE-11–TE-13 are kept unchanged. Publishing them still
  *   requires matching implemented behaviour and deployment evidence.
  *
+ * A second Strategist comment (issue #57 comment 7415926380) supersedes
+ * only the residual section text left by that correction:
+ * - The PV-S3, PV-S4, TE-S5 and TE-S7 headings read "Product suggestions",
+ *   "Analytics", "Account retention" and "Product suggestions and
+ *   third-party purchases".
+ * - PV-28 and TE-17 are deleted with no replacement.
+ * Every other row-level instruction in the first correction stays in force.
+ *
  * Provenance rules (SPEC-003 @ docs commit 8321db2, "Content authorship
  * and provenance"):
  *
@@ -450,7 +458,7 @@ export const PRIVACY_PAGE: PublicPage = {
       ],
     },
     {
-      heading: { id: "PV-S3", source: D, text: "Optional marketing-data use" },
+      heading: { id: "PV-S3", source: D, text: "Product suggestions" },
       claims: [
         // PV-09 and PV-11–PV-21 are deleted by the Strategist copy
         // correction, with no replacement. PV-10 stays: it is true while
@@ -462,7 +470,7 @@ export const PRIVACY_PAGE: PublicPage = {
       heading: {
         id: "PV-S4",
         source: D,
-        text: "Analytics is a separate choice",
+        text: "Analytics",
       },
       // PV-22 is deleted by the Strategist copy correction. Do not replace
       // it with implementation-status wording; the slot below stays.
@@ -482,15 +490,10 @@ export const PRIVACY_PAGE: PublicPage = {
       },
       // PV-25 is deleted with no replacement (the retention slot below
       // stays). PV-26 and PV-27 go until #64 and #65 are implemented and
-      // verified.
+      // verified. PV-28 is deleted with no replacement as well.
       claims: [
         { id: "PV-23", source: P5, segments: CANCEL_CLAIM_SEGMENTS },
         { id: "PV-24", source: P5, segments: GRACE_CLAIM_SEGMENTS },
-        text(
-          "PV-28",
-          D,
-          "The two-calendar-month account policy does not establish when copies in recovery systems or separately retained operational records expire.",
-        ),
       ],
       pendingSlots: [
         {
@@ -672,20 +675,13 @@ export const TERMS_PAGE: PublicPage = {
       heading: {
         id: "TE-S5",
         source: D,
-        text: "Retention, export and resubscription",
+        text: "Account retention",
       },
       // TE-14 and TE-16 (support export) are deleted until #64 is
       // implemented and verified; TE-15 (resubscription restoration) until
-      // #65 is.
+      // #65 is. TE-17 is deleted with no replacement as well.
       claims: [
         { id: "TE-13", source: P5, segments: RETENTION_CLAIM_SEGMENTS },
-        linked(
-          "TE-17",
-          D,
-          t("See the "),
-          a("Privacy", "/privacy"),
-          t(" notice for the separate details about recovery copies and any other retained records."),
-        ),
       ],
     },
     {
@@ -708,7 +704,7 @@ export const TERMS_PAGE: PublicPage = {
       heading: {
         id: "TE-S7",
         source: D,
-        text: "Optional choices and third-party products",
+        text: "Product suggestions and third-party purchases",
       },
       // TE-21 is deleted while #63 and the deployment evidence stay
       // unresolved.

@@ -17,13 +17,19 @@
  *   can load it directly from the one-shot maintenance CLI.
  * - Never logs emails, child data, tokens, or row contents (FR-38).
  *
- * Atomicity (TR-08 / ADR-002 §1 control 3):
+ * Atomicity and lock order (TR-08 / ADR-002 §1 control 3):
  * Runs in ONE PostgreSQL transaction (`BEGIN` … `COMMIT`):
- *   1. Optional caller precondition check (`beforeDelete`, e.g. locking the
- *      subscription row `FOR UPDATE` inside the same transaction during
- *      retention purge so a concurrent resubscription cannot race deletion).
- *   2. Lock and read the `"user"` row (`FOR UPDATE`); missing user is an
- *      idempotent no-op (`not_found`).
+ *   1. Optional caller guard (`beforeDelete`) — the FIRST thing the
+ *      transaction does, before any local row is locked or deleted, so it
+ *      establishes the lock order for every caller. Both cloud deletion paths
+ *      use it to lock the owner's subscription mirror row `FOR UPDATE`,
+ *      re-read it, and cancel the non-terminal Stripe subscription the LOCKED
+ *      row names (ARCH-002 §6: Stripe is canceled before any local row is
+ *      deleted). A `false` verdict rolls the transaction back with no local
+ *      change.
+ *   2. Lock and read the `"user"` row (`FOR UPDATE`) — always AFTER the guard
+ *      and never before it, so no caller can take these locks in the opposite
+ *      order. Missing user is an idempotent no-op (`not_found`).
  *   3. Delete `"verification"` tokens owned by this user (`value = userId`
  *      for password reset / account tokens, or `identifier = email`) — the
  *      library-owned `"verification"` table has no FK to `"user"`.
@@ -48,9 +54,11 @@ export type HardDeleteAccountOptions = {
   /** Optional database pool override (used by the maintenance CLI and tests). */
   pool?: Pool;
   /**
-   * Optional transactional guard executed inside the same `BEGIN` … `COMMIT`
-   * block before deleting any rows. Returning `false` rolls back cleanly and
-   * aborts with `precondition_failed`.
+   * Optional transactional guard: the first statement group of the deletion
+   * transaction. Callers lock the rows the deletion depends on here — before
+   * this function takes the `"user"` row lock — and may perform the bounded
+   * work that must precede deletion. Returning `false` rolls back cleanly
+   * with no local change and aborts with `precondition_failed`.
    */
   beforeDelete?: (client: PoolClient) => Promise<boolean>;
 };

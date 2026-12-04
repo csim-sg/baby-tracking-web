@@ -6,7 +6,7 @@
 // database with the migrated schema (`npm run migrate`).
 import { spawnSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type QueryResult } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -224,6 +224,126 @@ async function ownerTableCounts(
     counts[name] = res.rows[0].n;
   }
   return counts;
+}
+
+const OWNER_ROWS_INTACT = {
+  user: 1,
+  session: 2,
+  account: 1,
+  verification: 1,
+  child_profile: 1,
+  sheet_template: 1,
+  day_log: 1,
+  care_entry: 1,
+  subscription: 1,
+  marketing_consent_event: 0,
+};
+
+const OWNER_ROWS_DELETED = {
+  user: 0,
+  session: 0,
+  account: 0,
+  verification: 0,
+  child_profile: 0,
+  sheet_template: 0,
+  day_log: 0,
+  care_entry: 0,
+  subscription: 0,
+  marketing_consent_event: 0,
+};
+
+const CLOUD_ENV: Record<string, string | undefined> = {
+  DEPLOYMENT_MODE: "cloud",
+  STRIPE_SECRET_KEY: "sk_test_not_a_real_key",
+};
+
+/**
+ * A locked mirror row whose two-month retention window has elapsed at
+ * `PURGE_NOW`.
+ */
+const PURGE_ACCESS_END = new Date("2026-10-01T00:00:00.000Z");
+const PURGE_NOW = new Date("2026-12-10T00:00:00.000Z");
+
+const LOCK_MIRROR_SQL = `SELECT "user_id" FROM "subscription"
+  WHERE "user_id" = $1 FOR UPDATE`;
+
+/**
+ * Waits until some OTHER session is blocked on the subscription mirror row
+ * lock — the deletion sequence's `SELECT … FOR UPDATE`, or a mirror write
+ * queued behind it — so a controlled transition can commit INSIDE the purge's
+ * selection → lock window. Same technique as the day-log ownership race in
+ * logs.test.ts. Fails the test on timeout instead of passing vacuously.
+ */
+async function waitForMirrorLockWait(): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const activity = await pool.query(
+      `SELECT 1 FROM pg_stat_activity
+       WHERE wait_event_type = 'Lock'
+         AND state = 'active'
+         AND query ILIKE '%"subscription"%'
+         AND (query ILIKE '%for update%'
+              OR query ILIKE 'update "subscription"%')`,
+    );
+    if ((activity.rowCount ?? 0) > 0) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("no session reached the subscription mirror lock wait");
+}
+
+/**
+ * Takes the owner's mirror row lock without waiting. Resolves immediately
+ * when it is free; rejects with SQLSTATE 55P03 while another session holds
+ * it — a deterministic probe for "is the mirror row locked right now?".
+ */
+async function tryLockMirrorNowait(userId: string): Promise<void> {
+  const prober = await pool.connect();
+  try {
+    await prober.query(
+      `SELECT 1 FROM "subscription" WHERE "user_id" = $1 FOR UPDATE NOWAIT`,
+      [userId],
+    );
+  } finally {
+    prober.release();
+  }
+}
+
+/**
+ * Holds the owner's mirror row lock in a separate session, writes
+ * `transitionSql` inside it (uncommitted), starts `startConcurrent`, waits
+ * until that work is provably blocked on the lock, and only then commits and
+ * releases. The concurrent work therefore re-reads the mirror strictly after
+ * the transition committed — a deterministic stand-in for a webhook landing
+ * between the purge's selection and its per-account decision.
+ */
+async function runAcrossMirrorTransition<T>(
+  userId: string,
+  transitionSql: string,
+  transitionParams: unknown[],
+  startConcurrent: () => Promise<T>,
+): Promise<T> {
+  const locker = await pool.connect();
+  let pending: Promise<T> | null = null;
+  let committed = false;
+  try {
+    await locker.query("BEGIN");
+    await locker.query(LOCK_MIRROR_SQL, [userId]);
+    await locker.query(transitionSql, transitionParams);
+    pending = startConcurrent();
+    await waitForMirrorLockWait();
+    await locker.query("COMMIT");
+    committed = true;
+    return await pending;
+  } finally {
+    if (!committed) {
+      await locker.query("ROLLBACK").catch(() => {});
+      // Let the blocked work drain behind the rollback instead of leaking.
+      pending?.catch(() => {});
+    }
+    locker.release();
+  }
 }
 
 describeDb("account deletion, child deletion, and locked retention purge (#31)", () => {
@@ -1040,4 +1160,399 @@ describeDb("account deletion, child deletion, and locked retention purge (#31)",
       expect(realCombined).not.toContain(forbidden);
     }
   });
+
+  // Controlled mirror-transition races (PR #72 review P1).
+  //
+  // The selection snapshot the purge reads is only a hint. Every decision —
+  // eligibility, WHICH Stripe subscription to cancel, and the deletion
+  // itself — must be made on the mirror row as it is under lock. Each test
+  // below holds the owner's mirror row lock in a separate session, writes a
+  // transition inside it, starts the concurrent deletion work, waits until
+  // that work is provably blocked on the lock, and only then commits. The
+  // concurrent work therefore re-reads the row strictly after the transition.
+
+  it("purge: a recovery committed after selection is neither canceled from the stale snapshot nor deleted", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    // Committed row the purge will SELECT: locked (unpaid) and past the window.
+    const staleSubId = `sub_stale_${randomUUID().slice(0, 8)}`;
+    const owner = await seedOwnerWithFullData("purge-race-recover", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: staleSubId,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+    const canceller = vi.fn(async () => {});
+
+    const summary = await runAcrossMirrorTransition(
+      owner.userId,
+      // customer.subscription.updated -> active: access returns and the
+      // access end clears.
+      `UPDATE "subscription"
+       SET "status" = 'active', "current_period_end" = $2,
+           "access_end_at" = NULL, "updated_at" = now()
+       WHERE "user_id" = $1`,
+      [owner.userId, new Date("2027-06-01T00:00:00.000Z")],
+      () =>
+        runRetentionPurge({
+          pool,
+          now: PURGE_NOW,
+          env: CLOUD_ENV,
+          cancelSubscription: canceller,
+        }),
+    );
+
+    // The paying customer's subscription was NOT canceled from the stale
+    // snapshot.
+    expect(canceller).not.toHaveBeenCalled();
+    // A recovered account is simply no longer purge-eligible: not a failure.
+    expect(summary.outcome).toBe("completed");
+    expect(summary.counts.deleted).toBe(0);
+    expect(summary.counts.skippedChanged).toBe(1);
+    expect(summary.counts.skippedCancelFailed).toBe(0);
+
+    // Every row intact, and the mirror reflects the recovery.
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_INTACT);
+    const mirror = await pool.query(
+      `SELECT "status", "access_end_at" FROM "subscription"
+       WHERE "user_id" = $1`,
+      [owner.userId],
+    );
+    expect(mirror.rows[0].status).toBe("active");
+    expect(mirror.rows[0].access_end_at).toBeNull();
+  }, 20_000);
+
+  it("purge: a retention window that restarted after selection is neither canceled nor deleted", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    const owner = await seedOwnerWithFullData("purge-race-restart", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: `sub_restart_${randomUUID().slice(0, 8)}`,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+    const canceller = vi.fn(async () => {});
+
+    const summary = await runAcrossMirrorTransition(
+      owner.userId,
+      // Lapsed -> recovered -> lapsed again since selection: still locked, but
+      // the fresh access end restarts the two-month window.
+      `UPDATE "subscription"
+       SET "access_end_at" = $2, "updated_at" = now()
+       WHERE "user_id" = $1`,
+      [owner.userId, new Date("2026-12-05T00:00:00.000Z")],
+      () =>
+        runRetentionPurge({
+          pool,
+          now: PURGE_NOW,
+          env: CLOUD_ENV,
+          cancelSubscription: canceller,
+        }),
+    );
+
+    expect(canceller).not.toHaveBeenCalled();
+    expect(summary.outcome).toBe("completed");
+    expect(summary.counts.deleted).toBe(0);
+    expect(summary.counts.skippedChanged).toBe(1);
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_INTACT);
+    const accessEnd = await pool.query(
+      `SELECT "access_end_at" FROM "subscription" WHERE "user_id" = $1`,
+      [owner.userId],
+    );
+    expect(accessEnd.rows[0].access_end_at).toEqual(
+      new Date("2026-12-05T00:00:00.000Z"),
+    );
+  }, 20_000);
+
+  it("purge: cancels the subscription the LOCKED mirror names, never the stale selection snapshot", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    const staleSubId = `sub_old_${randomUUID().slice(0, 8)}`;
+    const currentSubId = `sub_new_${randomUUID().slice(0, 8)}`;
+    const owner = await seedOwnerWithFullData("purge-race-repoint", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: staleSubId,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+    const canceller = vi.fn(async () => {});
+
+    const summary = await runAcrossMirrorTransition(
+      owner.userId,
+      // The webhook re-points the mirror at a different subscription once the
+      // previous one left active/trialing/past_due. Still locked, same access
+      // end, so the account stays purge-eligible — but the subscription to
+      // cancel is now a different one.
+      `UPDATE "subscription"
+       SET "stripe_subscription_id" = $2, "status" = 'paused',
+           "updated_at" = now()
+       WHERE "user_id" = $1`,
+      [owner.userId, currentSubId],
+      () =>
+        runRetentionPurge({
+          pool,
+          now: PURGE_NOW,
+          env: CLOUD_ENV,
+          cancelSubscription: canceller,
+        }),
+    );
+
+    // Exactly the current subscription was canceled — never the stale one.
+    expect(canceller).toHaveBeenCalledTimes(1);
+    expect(canceller).toHaveBeenCalledWith(currentSubId);
+    expect(summary.counts.deleted).toBe(1);
+    expect(summary.counts.stripeCanceled).toBe(1);
+    expect(summary.counts.skippedChanged).toBe(0);
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_DELETED);
+  }, 20_000);
+
+  it("purge: the mirror row stays locked across the Stripe cancel, so a recovery arriving mid-cancel cannot interleave", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    const owner = await seedOwnerWithFullData("purge-lock-span", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: `sub_span_${randomUUID().slice(0, 8)}`,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+
+    let lockProbeError: unknown = null;
+    // Holder object: assignments made inside the canceller are visible after.
+    const held: { recoveryWrite?: Promise<QueryResult> } = {};
+
+    const summary = await runRetentionPurge({
+      pool,
+      now: PURGE_NOW,
+      env: CLOUD_ENV,
+      cancelSubscription: async () => {
+        // Deterministic: the purge transaction holds the mirror row lock right
+        // now, while the Stripe cancel is in flight.
+        try {
+          await tryLockMirrorNowait(owner.userId);
+        } catch (error) {
+          lockProbeError = error;
+        }
+        if (lockProbeError === null) {
+          // Nothing is locked (the defect); let the assertion below report it.
+          return;
+        }
+        // A recovery webhook write issued DURING the cancel waits on that lock.
+        held.recoveryWrite = pool.query(
+          `UPDATE "subscription"
+           SET "status" = 'active', "access_end_at" = NULL, "updated_at" = now()
+           WHERE "user_id" = $1`,
+          [owner.userId],
+        );
+        await waitForMirrorLockWait();
+      },
+    });
+
+    expect(lockProbeError).toMatchObject({ code: "55P03" });
+    const recoveryWrite = held.recoveryWrite;
+    if (recoveryWrite === undefined) {
+      throw new Error("the recovery write was never issued");
+    }
+    // Resolves only once the purge transaction ended; by then the mirror row
+    // was deleted inside that same transaction.
+    const recovered = await recoveryWrite;
+    expect(recovered.rowCount).toBe(0);
+    expect(summary.counts.deleted).toBe(1);
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_DELETED);
+  }, 20_000);
+
+  it("purge: a local failure AFTER a successful cancel rolls back the same transaction — rows intact, lock released, retry idempotent", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    const owner = await seedOwnerWithFullData("purge-cancel-rollback", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: `sub_rb_${randomUUID().slice(0, 8)}`,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+
+    const suffix = randomUUID().replace(/-/g, "").slice(0, 10);
+    const trigName = `test_fail_purge_del_${suffix}`;
+    await pool.query(
+      `CREATE OR REPLACE FUNCTION ${trigName}_fn() RETURNS trigger
+       LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'injected child_profile delete failure'; END; $$;`,
+    );
+    await pool.query(
+      `CREATE TRIGGER ${trigName} BEFORE DELETE ON "child_profile"
+       FOR EACH ROW WHEN (OLD."user_id" = '${owner.userId}')
+       EXECUTE FUNCTION ${trigName}_fn();`,
+    );
+
+    try {
+      const first = await runRetentionPurge({
+        pool,
+        now: PURGE_NOW,
+        env: CLOUD_ENV,
+        cancelSubscription: async () => {},
+      });
+      expect(first.ok).toBe(false);
+      expect(first.outcome).toBe("completed_with_failures");
+      expect(first.counts.deleted).toBe(0);
+      expect(first.counts.skippedDbFailed).toBe(1);
+      expect(first.counts.skippedCancelFailed).toBe(0);
+      // Stripe really was canceled: the evidence says so even though local
+      // deletion was rolled back and is retried.
+      expect(first.counts.stripeCanceled).toBe(1);
+
+      // TR-08: no partial owner data — the cancel and the deletes share one
+      // transaction, so the rollback undid every local write.
+      expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_INTACT);
+
+      // The mirror row lock died with the rollback: another session takes it
+      // without waiting.
+      await tryLockMirrorNowait(owner.userId);
+    } finally {
+      await pool.query(`DROP TRIGGER IF EXISTS ${trigName} ON "child_profile"`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${trigName}_fn()`);
+    }
+
+    // Next run: Stripe reports the subscription already canceled (idempotent
+    // cancel), so local deletion completes.
+    const retry = await runRetentionPurge({
+      pool,
+      now: PURGE_NOW,
+      env: CLOUD_ENV,
+      cancelSubscription: async () => {
+        throw {
+          type: "StripeInvalidRequestError",
+          code: "resource_missing",
+          statusCode: 404,
+        };
+      },
+    });
+    expect(retry.ok).toBe(true);
+    expect(retry.counts.deleted).toBe(1);
+    expect(retry.counts.stripeAlreadyCanceled).toBe(1);
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_DELETED);
+  });
+
+  it("user-initiated deletion runs the same locked sequence: it cancels the subscription the LOCKED mirror names", async () => {
+    const { deleteOwnedAccount } = await import(
+      "../../src/server/auth/account-delete"
+    );
+
+    const staleSubId = `sub_user_old_${randomUUID().slice(0, 8)}`;
+    const currentSubId = `sub_user_new_${randomUUID().slice(0, 8)}`;
+    const owner = await seedOwnerWithFullData("user-del-race", {
+      subscription: {
+        status: "active",
+        stripeSubscriptionId: staleSubId,
+        currentPeriodEnd: new Date("2027-06-01T00:00:00.000Z"),
+      },
+    });
+    const canceller = vi.fn(async () => {});
+
+    const result = await runAcrossMirrorTransition(
+      owner.userId,
+      `UPDATE "subscription"
+       SET "stripe_subscription_id" = $2, "updated_at" = now()
+       WHERE "user_id" = $1`,
+      [owner.userId, currentSubId],
+      () =>
+        deleteOwnedAccount({
+          userId: owner.userId,
+          sessionCreatedAt: new Date(PURGE_NOW.getTime() - 60_000),
+          confirm: "DELETE",
+          now: PURGE_NOW,
+          pool,
+          cancelSubscription: canceller,
+        }),
+    );
+
+    expect(result).toEqual({ ok: true, data: { deleted: true } });
+    expect(canceller).toHaveBeenCalledTimes(1);
+    expect(canceller).toHaveBeenCalledWith(currentSubId);
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_DELETED);
+  }, 20_000);
+
+  it("user-initiated deletion and the purge take the SAME mirror lock first: they serialize with no deadlock and no second cancel", async () => {
+    const { runRetentionPurge } = await import(
+      "../../src/server/billing/retention-purge"
+    );
+    const { deleteOwnedAccount } = await import(
+      "../../src/server/auth/account-delete"
+    );
+    await pool.query(`DELETE FROM "subscription"`);
+
+    const owner = await seedOwnerWithFullData("both-flows-serialize", {
+      subscription: {
+        status: "unpaid",
+        stripeSubscriptionId: `sub_ser_${randomUUID().slice(0, 8)}`,
+        accessEndAt: PURGE_ACCESS_END,
+      },
+    });
+
+    // Park the purge mid-cancel, holding the mirror lock, until released.
+    let releaseCancel: () => void = () => {};
+    const cancelGate = new Promise<void>((resolve) => {
+      releaseCancel = resolve;
+    });
+    const purgeCanceller = vi.fn(async () => {
+      await cancelGate;
+    });
+    const purgePromise = runRetentionPurge({
+      pool,
+      now: PURGE_NOW,
+      env: CLOUD_ENV,
+      cancelSubscription: purgeCanceller,
+    });
+    await vi.waitFor(() => expect(purgeCanceller).toHaveBeenCalledTimes(1));
+
+    const userCanceller = vi.fn(async () => {});
+    const deletionPromise = deleteOwnedAccount({
+      userId: owner.userId,
+      sessionCreatedAt: new Date(PURGE_NOW.getTime() - 60_000),
+      confirm: "DELETE",
+      now: PURGE_NOW,
+      pool,
+      cancelSubscription: userCanceller,
+    });
+    try {
+      // The user-initiated flow queues on the purge's mirror lock BEFORE it
+      // cancels anything — same first lock, hence no inverted lock order.
+      await waitForMirrorLockWait();
+      expect(userCanceller).not.toHaveBeenCalled();
+    } finally {
+      releaseCancel();
+    }
+
+    const [purgeSummary, deleteResult] = await Promise.all([
+      purgePromise,
+      deletionPromise,
+    ]);
+    expect(purgeSummary.counts.deleted).toBe(1);
+    expect(purgeCanceller).toHaveBeenCalledTimes(1);
+    // The second flow found nothing left: no duplicate cancel, honest refusal.
+    expect(userCanceller).not.toHaveBeenCalled();
+    expect(deleteResult.ok).toBe(false);
+    if (!deleteResult.ok) {
+      expect(deleteResult.error.message).toBe("Sign in to continue.");
+    }
+    expect(await ownerTableCounts(owner)).toEqual(OWNER_ROWS_DELETED);
+  }, 20_000);
 });

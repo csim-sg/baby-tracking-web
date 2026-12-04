@@ -14,23 +14,34 @@
  *      previous 15 minutes (`session.createdAt`). If a password IS supplied,
  *      it is always verified (never silently ignored when wrong).
  *   3. Mode-aware billing boundary:
- *      - Cloud: if the owner has a non-terminal Stripe subscription mirror,
- *        cancel it in Stripe FIRST. If cancellation fails, ABORT with ZERO
- *        local deletions and return an honest support message.
+ *      - Cloud: the FIRST step of the deletion transaction locks the owner's
+ *        subscription mirror row, re-reads it, and cancels the non-terminal
+ *        Stripe subscription the LOCKED row names — the same
+ *        `lockMirrorAndCancelSubscription` sequence the retention purge uses,
+ *        never a pre-lock read. If cancellation fails, the transaction ABORTS
+ *        with ZERO local deletions and an honest support message.
  *      - Self-host: billing no-op — Stripe is never imported or called.
  *      - Unknown mode: fail closed with no deletion.
- *   4. Local atomic hard-delete (`hardDeleteUserAccount`): one transaction
- *      deleting verification rows, every session row, and `"user"` (cascading
- *      account, children, templates, logs, entries, subscription mirror, and
- *      marketing consent events; keeping marketing suppression intact).
+ *   4. Local atomic hard-delete (`hardDeleteUserAccount`): that same
+ *      transaction then deletes verification rows, every session row, and
+ *      `"user"` (cascading account, children, templates, logs, entries,
+ *      subscription mirror, and marketing consent events; keeping marketing
+ *      suppression intact). The mirror lock is still held, so no webhook can
+ *      change the subscription between the cancellation and the deletion.
  *
  * Never logs emails, child data, passwords, tokens, or Stripe payloads (FR-38).
  */
 
 import { verifyPassword } from "better-auth/crypto";
 import type { Pool } from "pg";
-import type { StripeSubscriptionCanceller } from "../billing/cancel-subscription";
-import { hardDeleteUserAccount } from "../care/account-delete";
+import type {
+  LockedMirrorCancelOutcome,
+  StripeSubscriptionCanceller,
+} from "../billing/cancel-subscription";
+import {
+  hardDeleteUserAccount,
+  type HardDeleteAccountOptions,
+} from "../care/account-delete";
 import { getDatabasePool } from "../db/pool";
 import {
   internalError,
@@ -221,43 +232,47 @@ export async function deleteOwnedAccount(
     };
   }
 
+  // The deletion transaction's guard. In cloud mode it is the same
+  // lock → re-read → cancel sequence the retention purge uses, so both flows
+  // take the mirror row lock FIRST and always before the `"user"` row lock.
+  // The dynamic import keeps Stripe out of the self-host path entirely.
+  let beforeDelete: HardDeleteAccountOptions["beforeDelete"];
+  const guard: { outcome?: LockedMirrorCancelOutcome } = {};
   if (runtime.mode.value === "cloud") {
-    const subRows = await pool.query<{
-      status: string;
-      stripe_subscription_id: string | null;
-    }>(
-      `SELECT "status", "stripe_subscription_id" FROM "subscription" WHERE "user_id" = $1 LIMIT 1`,
-      [params.userId],
+    const { lockMirrorAndCancelSubscription } = await import(
+      "../billing/cancel-subscription"
     );
-    const mirror = subRows.rows[0];
-    if (mirror && mirror.stripe_subscription_id !== null) {
-      const { cancelSubscriptionBeforeDelete } = await import(
-        "../billing/cancel-subscription"
+    beforeDelete = async (client) => {
+      guard.outcome = await lockMirrorAndCancelSubscription(
+        client,
+        params.userId,
+        { cancelSubscription: params.cancelSubscription },
       );
-      const cancelResult = await cancelSubscriptionBeforeDelete(
-        {
-          status: mirror.status,
-          stripeSubscriptionId: mirror.stripe_subscription_id,
-        },
-        params.cancelSubscription,
-      );
-      if (!cancelResult.ok) {
-        // FR-10: abort immediately with ZERO local deletion and an honest
-        // support message.
-        return {
-          ok: false,
-          error: {
-            code: "DEPENDENCY_UNAVAILABLE",
-            message: ACCOUNT_DELETE_STRIPE_FAILURE_MESSAGE,
-          },
-        };
-      }
-    }
+      return guard.outcome.ok;
+    };
   }
 
   try {
-    const outcome = await hardDeleteUserAccount(params.userId, { pool });
+    const outcome = await hardDeleteUserAccount(params.userId, {
+      pool,
+      beforeDelete,
+    });
     if (!outcome.deleted) {
+      const refused = guard.outcome;
+      if (refused && !refused.ok) {
+        // The guard refused, so nothing local was touched. This flow passes
+        // no eligibility rule, so a refusal means the Stripe cancellation
+        // failed: abort with the honest support message (FR-10).
+        return refused.reason === "cancel_failed"
+          ? {
+              ok: false,
+              error: {
+                code: "DEPENDENCY_UNAVAILABLE",
+                message: ACCOUNT_DELETE_STRIPE_FAILURE_MESSAGE,
+              },
+            }
+          : internalError("Could not delete your account. Try again.");
+      }
       return unauthenticatedError("Sign in to continue.");
     }
   } catch {

@@ -1,8 +1,9 @@
 // Unit tests for account deletion and locked-account retention (issue #31;
 // AC-10/AC-12/AC-14/AC-16; FR-10/FR-11/FR-36/FR-38; TR-08). DB-less; runs in
 // the CI unit job.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {
   ACCOUNT_DELETE_CONFIRMATION,
@@ -14,6 +15,8 @@ import {
   cancelSubscriptionBeforeDelete,
   isAlreadyCanceledStripeError,
   isNonTerminalSubscriptionStatus,
+  lockMirrorAndCancelSubscription,
+  type RawSubscriptionMirrorRow,
 } from "../../src/server/billing/cancel-subscription";
 import {
   addCalendarMonthsUtc,
@@ -250,6 +253,143 @@ describe("Stripe non-terminal subscription cancellation helper (FR-10; AC-14)", 
       },
     );
     expect(outageResult).toEqual({ ok: false, reason: "cancel_failed" });
+  });
+});
+
+describe("locked mirror cancellation sequence (PR #72 review P1; FR-10; AC-14)", () => {
+  const lockedRow: RawSubscriptionMirrorRow = {
+    stripe_subscription_id: "sub_locked",
+    status: "unpaid",
+    current_period_end: new Date("2026-10-01T00:00:00.000Z"),
+    payment_failed_at: null,
+    access_end_at: new Date("2026-09-01T00:00:00.000Z"),
+    updated_at: new Date("2026-09-01T00:00:00.000Z"),
+  };
+
+  /** A transaction client that returns exactly one mirror row (or none). */
+  function fakeClient(row?: RawSubscriptionMirrorRow) {
+    const query = vi.fn(async (_text: string, _values?: unknown[]) => ({
+      rows: row ? [row] : [],
+    }));
+    return { query, client: { query } as unknown as PoolClient };
+  }
+
+  it("issues ONE locking statement and never opens a transaction of its own", async () => {
+    const cancel = vi.fn(async () => {});
+    const fake = fakeClient(lockedRow);
+
+    await lockMirrorAndCancelSubscription(fake.client, "user-1", {
+      cancelSubscription: cancel,
+    });
+
+    // Exactly the lock: no BEGIN/COMMIT/ROLLBACK — it joins the caller's
+    // deletion transaction instead of nesting one.
+    expect(fake.query).toHaveBeenCalledTimes(1);
+    const [sql, params] = fake.query.mock.calls[0];
+    expect(sql).toMatch(
+      /FROM "subscription" WHERE "user_id" = \$1 FOR UPDATE$/,
+    );
+    expect(sql).not.toMatch(/\b(BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b/i);
+    expect(params).toEqual(["user-1"]);
+  });
+
+  it("cancels the subscription the LOCKED row names", async () => {
+    const cancel = vi.fn(async () => {});
+    const fake = fakeClient({
+      ...lockedRow,
+      stripe_subscription_id: "sub_current",
+      status: "paused",
+    });
+
+    const outcome = await lockMirrorAndCancelSubscription(
+      fake.client,
+      "user-1",
+      { cancelSubscription: cancel },
+    );
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith("sub_current");
+    expect(outcome).toEqual({ ok: true, action: "canceled" });
+  });
+
+  it("revalidates on the locked row: an ineligible mirror is neither canceled nor allowed through", async () => {
+    const cancel = vi.fn(async () => {});
+    const purgeRule = (mirror: { status: string } | null) =>
+      mirror !== null && mirror.status !== "active";
+
+    // Recovered mirror (webhook landed after selection): nothing is canceled.
+    const recovered = fakeClient({
+      ...lockedRow,
+      status: "active",
+      access_end_at: null,
+    });
+    expect(
+      await lockMirrorAndCancelSubscription(recovered.client, "user-1", {
+        isEligible: purgeRule,
+        cancelSubscription: cancel,
+      }),
+    ).toEqual({ ok: false, reason: "not_eligible" });
+
+    // Mirror row gone (already purged by another run): not eligible either.
+    expect(
+      await lockMirrorAndCancelSubscription(fakeClient().client, "user-1", {
+        isEligible: purgeRule,
+        cancelSubscription: cancel,
+      }),
+    ).toEqual({ ok: false, reason: "not_eligible" });
+
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("a never-subscribed owner proceeds without Stripe when no eligibility rule applies", async () => {
+    const cancel = vi.fn(async () => {});
+    expect(
+      await lockMirrorAndCancelSubscription(fakeClient().client, "user-1", {
+        cancelSubscription: cancel,
+      }),
+    ).toEqual({ ok: true, action: "no_subscription" });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed cancellation as a verdict — never a throw — so the caller's transaction rolls back", async () => {
+    expect(
+      await lockMirrorAndCancelSubscription(
+        fakeClient(lockedRow).client,
+        "user-1",
+        {
+          cancelSubscription: async () => {
+            throw new Error("Stripe 503 outage");
+          },
+        },
+      ),
+    ).toEqual({ ok: false, reason: "cancel_failed" });
+  });
+
+  it("no module cancels Stripe from an unlocked read: only the locked sequence may call cancelSubscriptionBeforeDelete", () => {
+    const serverRoot = join("src", "server");
+    const sourceFiles: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        const path = join(dir, entry);
+        if (statSync(path).isDirectory()) {
+          walk(path);
+        } else if (entry.endsWith(".ts")) {
+          sourceFiles.push(path);
+        }
+      }
+    };
+    walk(serverRoot);
+
+    const callers = sourceFiles.filter((path) =>
+      /(?<![\w.])cancelSubscriptionBeforeDelete\(/.test(
+        readFileSync(path, "utf8"),
+      ),
+    );
+    // The pure decision helper is wrapped by exactly one module; every cloud
+    // deletion path goes through that wrapper's locked sequence.
+    expect(callers).toEqual([
+      join("src", "server", "billing", "cancel-subscription.ts"),
+    ]);
   });
 });
 

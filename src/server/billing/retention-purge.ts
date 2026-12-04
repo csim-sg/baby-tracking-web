@@ -15,15 +15,24 @@
  *     3. Defense-in-depth verification that `mapMirrorAccess(row, now) === "locked"`,
  *        so active, `trialing`, in-grace `past_due`, `incomplete`, and
  *        never-subscribed accounts can NEVER be selected or deleted.
- * - Ordering per user:
- *     1. Cancel any non-terminal Stripe subscription first. If cancellation
- *        fails, skip that user, keep every local row intact, increment the
- *        retryable failure counter, and continue with the rest of the batch.
- *     2. Run the shared local transactional hard-delete (`hardDeleteUserAccount`)
- *        with a `FOR UPDATE` re-check of the subscription row inside the same
- *        transaction so no partial owner data can remain and concurrent state
- *        changes cannot race deletion.
- * - Dry-run (`dryRun: true`) makes NO Stripe calls and NO database writes.
+ * - Ordering per user, inside ONE deletion transaction (PR #72 review P1).
+ *   The snapshot that selected the account is only a hint: a webhook may
+ *   have recovered the subscription or re-pointed the mirror since. So
+ *   `hardDeleteUserAccount` runs `lockMirrorAndCancelSubscription` as the
+ *   FIRST statement of its transaction, which locks the mirror row
+ *   `FOR UPDATE`, re-reads it, and
+ *     1. revalidates eligibility on the LOCKED row — any change since
+ *        selection skips the user with nothing canceled and nothing deleted;
+ *     2. cancels the non-terminal Stripe subscription the LOCKED row names
+ *        (never the selection snapshot's). If cancellation fails the
+ *        transaction rolls back: every row stays intact, the retryable
+ *        failure counter increments, and the batch continues;
+ *     3. lets the local hard-delete run in that same transaction while the
+ *        lock is still held, so no webhook can change the mirror between the
+ *        cancellation decision and the deletion. No partial owner data can
+ *        remain.
+ * - Dry-run (`dryRun: true`) makes NO Stripe calls, takes NO locks, and makes
+ *   NO database writes.
  * - Batch size is bounded (`1..MAX_PURGE_BATCH_LIMIT`).
  * - Structured output records counts and command outcomes ONLY — never child
  *   data, emails, user IDs, tokens, or Stripe payloads (FR-38; AC-16).
@@ -32,11 +41,16 @@
  * can load it directly from `scripts/purge-locked-accounts.mjs`.
  */
 
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { mapMirrorAccess } from "./access-mapping.ts";
 import {
-  cancelSubscriptionBeforeDelete,
   isNonTerminalSubscriptionStatus,
+  lockMirrorAndCancelSubscription,
+  SUBSCRIPTION_MIRROR_COLUMNS,
+  toSubscriptionMirror,
+  type LockedMirrorCancelOutcome,
+  type LockedSubscriptionMirror,
+  type RawSubscriptionMirrorRow,
   type StripeSubscriptionCanceller,
 } from "./cancel-subscription.ts";
 import { hardDeleteUserAccount } from "../care/account-delete.ts";
@@ -146,14 +160,8 @@ export function parsePurgeNow(
   return { ok: true, value: parsed };
 }
 
-export type PurgeCandidateRow = {
+export type PurgeCandidateRow = LockedSubscriptionMirror & {
   userId: string;
-  stripeSubscriptionId: string | null;
-  status: string;
-  currentPeriodEnd: Date | null;
-  paymentFailedAt: Date | null;
-  accessEndAt: Date | null;
-  updatedAt: Date;
 };
 
 export type CandidateEligibility =
@@ -166,9 +174,11 @@ export type CandidateEligibility =
 /**
  * Pure defense-in-depth eligibility predicate for one subscription mirror row.
  * Active, `trialing`, in-grace `past_due`, and `incomplete` rows NEVER pass.
+ * Evaluated on the selection snapshot as a pre-filter and again on the LOCKED
+ * row, where it is the decision.
  */
 export function isCandidateEligibleForPurge(
-  row: PurgeCandidateRow,
+  row: LockedSubscriptionMirror,
   now: Date,
 ): CandidateEligibility {
   if (row.accessEndAt === null) {
@@ -246,60 +256,10 @@ function zeroCounts(): RetentionPurgeCounts {
   };
 }
 
-type RawSubscriptionRow = {
-  user_id: string;
-  stripe_subscription_id: string | null;
-  status: string;
-  current_period_end: Date | string | null;
-  payment_failed_at: Date | string | null;
-  access_end_at: Date | string | null;
-  updated_at: Date | string;
-};
-
-function toDateOrNull(value: Date | string | null): Date | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  return value instanceof Date ? value : new Date(value);
-}
+type RawSubscriptionRow = RawSubscriptionMirrorRow & { user_id: string };
 
 function toCandidateRow(raw: RawSubscriptionRow): PurgeCandidateRow {
-  return {
-    userId: raw.user_id,
-    stripeSubscriptionId: raw.stripe_subscription_id,
-    status: raw.status,
-    currentPeriodEnd: toDateOrNull(raw.current_period_end),
-    paymentFailedAt: toDateOrNull(raw.payment_failed_at),
-    accessEndAt: toDateOrNull(raw.access_end_at),
-    updatedAt:
-      raw.updated_at instanceof Date ? raw.updated_at : new Date(raw.updated_at),
-  };
-}
-
-async function lockAndVerifyStillEligible(
-  client: PoolClient,
-  userId: string,
-  now: Date,
-): Promise<boolean> {
-  const result = await client.query<RawSubscriptionRow>(
-    `SELECT
-       "user_id",
-       "stripe_subscription_id",
-       "status",
-       "current_period_end",
-       "payment_failed_at",
-       "access_end_at",
-       "updated_at"
-     FROM "subscription"
-     WHERE "user_id" = $1
-     FOR UPDATE`,
-    [userId],
-  );
-  const raw = result.rows[0];
-  if (!raw) {
-    return false;
-  }
-  return isCandidateEligibleForPurge(toCandidateRow(raw), now).eligible;
+  return { userId: raw.user_id, ...toSubscriptionMirror(raw) };
 }
 
 /**
@@ -367,17 +327,13 @@ export async function runRetentionPurge(
     };
   }
 
-  // Fetch limit + 1 rows in deterministic oldest-access-end order so we know
-  // whether additional eligible rows remain beyond this bounded batch.
+  // Candidate hint only: fetch limit + 1 rows in deterministic
+  // oldest-access-end order so we know whether additional eligible rows
+  // remain beyond this bounded batch. Nothing here decides anything — each
+  // account's eligibility and the subscription to cancel are decided on the
+  // LOCKED mirror row inside its own deletion transaction.
   const selectedResult = await options.pool.query<RawSubscriptionRow>(
-    `SELECT
-       "user_id",
-       "stripe_subscription_id",
-       "status",
-       "current_period_end",
-       "payment_failed_at",
-       "access_end_at",
-       "updated_at"
+    `SELECT "user_id", ${SUBSCRIPTION_MIRROR_COLUMNS}
      FROM "subscription"
      WHERE "access_end_at" IS NOT NULL
        AND $1::timestamptz >= (("access_end_at" AT TIME ZONE 'UTC') + INTERVAL '2 months') AT TIME ZONE 'UTC'
@@ -412,44 +368,59 @@ export async function runRetentionPurge(
       continue;
     }
 
-    if (needsStripeCancel) {
-      const cancelResult = await cancelSubscriptionBeforeDelete(
-        {
-          status: candidate.status,
-          stripeSubscriptionId: candidate.stripeSubscriptionId,
-        },
-        options.cancelSubscription,
-      );
-      if (!cancelResult.ok) {
-        // Leave every local row intact and retry on the next run (FR-10/AC-14).
-        counts.skippedCancelFailed += 1;
-        continue;
-      }
-      if (cancelResult.action === "canceled") {
-        counts.stripeCanceled += 1;
-      } else if (cancelResult.action === "already_canceled_in_stripe") {
-        counts.stripeAlreadyCanceled += 1;
-      }
-    } else if (
-      candidate.stripeSubscriptionId !== null &&
-      candidate.stripeSubscriptionId.trim() !== ""
-    ) {
-      counts.stripeAlreadyTerminal += 1;
+    // Real run: ONE deletion transaction per account. Its first statement
+    // locks and revalidates the mirror row and cancels the subscription the
+    // LOCKED row names; the local deletes follow in that same transaction.
+    const guard: { outcome?: LockedMirrorCancelOutcome } = {};
+    let deleted = false;
+    let dbFailed = false;
+    try {
+      deleted = (
+        await hardDeleteUserAccount(candidate.userId, {
+          pool: options.pool,
+          beforeDelete: async (client) => {
+            guard.outcome = await lockMirrorAndCancelSubscription(
+              client,
+              candidate.userId,
+              {
+                isEligible: (mirror) =>
+                  mirror !== null &&
+                  isCandidateEligibleForPurge(mirror, now).eligible,
+                cancelSubscription: options.cancelSubscription,
+              },
+            );
+            return guard.outcome.ok;
+          },
+        })
+      ).deleted;
+    } catch {
+      dbFailed = true;
     }
 
-    try {
-      const deletion = await hardDeleteUserAccount(candidate.userId, {
-        pool: options.pool,
-        beforeDelete: (client) =>
-          lockAndVerifyStillEligible(client, candidate.userId, now),
-      });
-      if (deletion.deleted) {
-        counts.deleted += 1;
-      } else {
-        counts.skippedChanged += 1;
+    // A Stripe cancellation that happened is reported even when the local
+    // deletion then failed and rolled back for retry.
+    const outcome = guard.outcome;
+    if (outcome?.ok) {
+      if (outcome.action === "canceled") {
+        counts.stripeCanceled += 1;
+      } else if (outcome.action === "already_canceled_in_stripe") {
+        counts.stripeAlreadyCanceled += 1;
+      } else if (outcome.action === "already_terminal") {
+        counts.stripeAlreadyTerminal += 1;
       }
-    } catch {
+    }
+
+    if (deleted) {
+      counts.deleted += 1;
+    } else if (dbFailed) {
       counts.skippedDbFailed += 1;
+    } else if (outcome && !outcome.ok && outcome.reason === "cancel_failed") {
+      // Leave every local row intact and retry on the next run (FR-10/AC-14).
+      counts.skippedCancelFailed += 1;
+    } else {
+      // The locked mirror no longer selects this account: it recovered,
+      // changed since selection, or was already purged by another run.
+      counts.skippedChanged += 1;
     }
   }
 

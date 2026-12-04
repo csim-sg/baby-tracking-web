@@ -11,6 +11,7 @@
     "test": "vitest run",
     "migrate": "node --experimental-strip-types scripts/migrate.mjs",
     "reset-password": "node --experimental-strip-types scripts/reset-password.mjs",
+    "purge-locked-accounts": "node --experimental-strip-types scripts/purge-locked-accounts.mjs",
     "parity:capture": "node scripts/parity/capture.mjs",
     "parity:verify": "node scripts/parity/verify.mjs"
   },

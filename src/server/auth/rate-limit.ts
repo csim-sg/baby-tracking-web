@@ -166,6 +166,8 @@ export const RATE_LIMIT_POLICIES = {
   "password-reset": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
   "verification-resend": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
   "password-change": { ip: { limit: 10, windowSeconds: 60 * 10 }, identifier: { limit: 5, windowSeconds: 60 * 10 } },
+  /** Account deletion (issue #31; FR-10): protects password re-auth and Stripe cancel calls. */
+  "account-delete": { ip: { limit: 10, windowSeconds: 60 * 10 }, identifier: { limit: 5, windowSeconds: 60 * 10 } },
   /**
    * Entry writes (issue #26; D13 — ADR-002 §1 control 2 names entry writes
    * in the limiter mandate; SPEC §Security: "entry writes have independent

@@ -155,7 +155,7 @@ export async function updateChild(
 /**
  * Deletes an OWNED profile. The database cascades its day logs and entries
  * (FR-36/SPEC §Deletion); the caller must have provided the explicit
- * confirmation (enforced in children-fns.ts).
+ * confirmation (enforced in `deleteChildConfirmed` / `children-fns.ts`).
  */
 export async function deleteChild(
   ownerId: string,
@@ -171,4 +171,48 @@ export async function deleteChild(
     return notFoundError();
   }
   return { ok: true, data: { deleted: true } };
+}
+
+/**
+ * Deletes an OWNED profile with atomic explicit nickname confirmation in one
+ * transaction (issue #31; FR-12/FR-22/FR-36; AC-04/AC-14). Foreign or unknown
+ * ids return NOT_FOUND even when a matching nickname is supplied; a mismatching
+ * confirmation returns VALIDATION without deleting anything; a match cascades
+ * all child day logs and care entries atomically via the composite FK.
+ */
+export async function deleteChildConfirmed(
+  ownerId: string,
+  childId: string,
+  rawConfirm: unknown,
+): Promise<Envelope<{ deleted: true }>> {
+  const confirm = typeof rawConfirm === "string" ? rawConfirm : "";
+  const db = getDb();
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: childProfiles.id, nickname: childProfiles.nickname })
+      .from(childProfiles)
+      .where(
+        and(eq(childProfiles.id, childId), eq(childProfiles.userId, ownerId)),
+      )
+      .for("update");
+    const target = rows[0];
+    if (!target) {
+      return notFoundError();
+    }
+    if (confirm !== target.nickname) {
+      return validationError(
+        {
+          confirm:
+            "Type the nickname exactly to confirm deletion (its logs and entries will be deleted).",
+        },
+        "Type the nickname exactly to confirm deletion.",
+      );
+    }
+    await tx
+      .delete(childProfiles)
+      .where(
+        and(eq(childProfiles.id, childId), eq(childProfiles.userId, ownerId)),
+      );
+    return { ok: true as const, data: { deleted: true as const } };
+  });
 }

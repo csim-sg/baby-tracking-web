@@ -1,16 +1,18 @@
 /**
  * /app settings (issue #24; export control added by issue #28; account
- * deletion added by issue #31; marketing consent control added by issue #53;
- * S4 suggestion card added by issue #61): the account-settings entry point —
- * account email display, password change (atomic credential write + full
- * session revocation), sign-out, sign-out-all (FR-08/FR-11), the JSON data
- * export link (FR-35; `account.export`), re-authenticated immediate account
- * deletion (FR-10/FR-37; `account.delete`), the OPTIONAL marketing-data
- * consent control (FR-12/FR-16) and the OPTIONAL at-most-one
- * product-suggestion card (FR-13a/FR-15), both of which render only while
- * `MARKETING_ENABLED` is on (cloud mode) and, for the card, only for a
- * granted account; the flag is absent/false by default, so these slices ship
- * inert.
+ * deletion added by issue #31; billing link added by issue #30; marketing
+ * consent control added by issue #53; S4 suggestion card added by issue
+ * #61): the account-settings entry point — account email display, password
+ * change (atomic credential write + full session revocation), sign-out,
+ * sign-out-all (FR-08/FR-11), the JSON data export link (FR-35;
+ * `account.export`), the link to the cloud-only billing page `/app/billing`
+ * (rendered only while the app gate reports `billingEnabled`; FR-26),
+ * re-authenticated immediate account deletion (FR-10/FR-37; `account.delete`),
+ * the OPTIONAL marketing-data consent control (FR-12/FR-16) and the OPTIONAL
+ * at-most-one product-suggestion card (FR-13a/FR-15), both of which render
+ * only while `MARKETING_ENABLED` is on (cloud mode) and, for the card, only
+ * for a granted account; the flag is absent/false by default, so these
+ * slices ship inert.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";

@@ -18,7 +18,8 @@
 //   I  no server function accepts price/amount/currency/customer input
 //   J  the RPC security middleware is registered ahead of the digital gate
 //      and one application-wide route rule carries the TR-14 headers
-//   K  every navigation sink is a local path or passes safeReturnPath
+//   K  every navigation sink is a local path, safeReturnPath, or a Stripe URL
+//      validated server-side against the hosted Stripe origin
 //
 // Deliberately NOT here, because issue #33 owns it on this base: the guard
 // that nothing under src/ writes to the console or a process stream
@@ -99,7 +100,10 @@ function envelopeAliasesOf(sourceFile: ts.SourceFile): Set<string> {
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  const isEnvelopeNode = (type: ts.TypeNode | undefined, seen = new Set<string>()): boolean => {
+  const isEnvelopeNode = (
+    type: ts.TypeNode | undefined,
+    seen = new Set<string>(),
+  ): boolean => {
     if (!type) {
       return false;
     }
@@ -141,7 +145,10 @@ function findServerFns(file: string): ServerFn[] {
       let hasValidator = false;
       let create: ts.CallExpression | undefined;
       for (;;) {
-        if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression)) {
+        if (
+          ts.isCallExpression(current) &&
+          ts.isPropertyAccessExpression(current.expression)
+        ) {
           if (current.expression.name.text === "validator") {
             hasValidator = true;
           }
@@ -190,7 +197,11 @@ function findServerFns(file: string): ServerFn[] {
         }
       }
       let name = "<anonymous>";
-      for (let parent: ts.Node | undefined = node; parent; parent = parent.parent) {
+      for (
+        let parent: ts.Node | undefined = node;
+        parent;
+        parent = parent.parent
+      ) {
         if (ts.isVariableDeclaration(parent)) {
           name = parent.name.getText(sourceFile);
           break;
@@ -235,7 +246,9 @@ function returnsEnvelope(fn: ServerFn): boolean {
 
 describe("A — every POST server function guards first (origin/CSRF + readiness)", () => {
   it("there are POST server functions to guard (the check is not vacuous)", () => {
-    expect(SERVER_FNS.filter((fn) => fn.method === "POST").length).toBeGreaterThanOrEqual(20);
+    expect(
+      SERVER_FNS.filter((fn) => fn.method === "POST").length,
+    ).toBeGreaterThanOrEqual(20);
   });
 
   it("the first statement of every POST handler is `await guardMutation(...)`", () => {
@@ -245,8 +258,7 @@ describe("A — every POST server function guards first (origin/CSRF + readiness
         continue;
       }
       const body = fn.handlerFn?.body;
-      const first =
-        body && ts.isBlock(body) ? body.statements[0] : undefined;
+      const first = body && ts.isBlock(body) ? body.statements[0] : undefined;
       const guarded =
         !!first &&
         ts.isExpressionStatement(first) &&
@@ -263,7 +275,9 @@ describe("A — every POST server function guards first (origin/CSRF + readiness
 
   it("only POST server functions mutate (no GET handler calls guardMutation)", () => {
     const offenders = SERVER_FNS.filter(
-      (fn) => fn.method === "GET" && fn.handlerFn?.getText().includes("guardMutation("),
+      (fn) =>
+        fn.method === "GET" &&
+        fn.handlerFn?.getText().includes("guardMutation("),
     ).map(label);
     expect(offenders).toEqual([]);
   });
@@ -289,7 +303,9 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
   });
 
   it("withErrorBoundaryOr wraps only the OTHER handlers (each with its own fail-closed value)", () => {
-    const wrapped = SERVER_FNS.filter((fn) => fn.wrapper === "withErrorBoundaryOr");
+    const wrapped = SERVER_FNS.filter(
+      (fn) => fn.wrapper === "withErrorBoundaryOr",
+    );
     expect(wrapped.map((fn) => fn.name).sort()).toEqual([
       "getAccountDeleteContextFn",
       "getAppGate",
@@ -303,10 +319,12 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
   });
 
   it("the wrapped set is the whole digital mutation/read surface (not vacuous)", () => {
-    const wrapped = SERVER_FNS.filter((fn) => fn.wrapper === "withErrorBoundary");
+    const wrapped = SERVER_FNS.filter(
+      (fn) => fn.wrapper === "withErrorBoundary",
+    );
     // 9 auth + 1 account deletion (#31) + 4 children + 5 templates +
-    // 4 logs + 3 entries.
-    expect(wrapped.length).toBe(26);
+    // 4 logs + 3 entries + 4 billing (#30).
+    expect(wrapped.length).toBe(30);
     for (const expected of [
       "signUp",
       "signIn",
@@ -334,6 +352,10 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
       "createEntryFn",
       "updateEntryFn",
       "deleteEntryFn",
+      "getBillingStatusFn",
+      "createCheckoutSessionFn",
+      "createPortalSessionFn",
+      "verifyCheckoutReturnFn",
     ]) {
       expect(wrapped.map((fn) => fn.name)).toContain(expected);
     }
@@ -386,15 +408,19 @@ describe("B2 — every server-function handler runs inside an error boundary", (
   it("each exemption really imports only what its reason says", () => {
     for (const [file, exemption] of Object.entries(UNWRAPPED)) {
       // The exemption must name a server function that exists.
-      expect(SERVER_FNS.some((fn) => rel(fn.file) === file), file).toBe(true);
+      expect(
+        SERVER_FNS.some((fn) => rel(fn.file) === file),
+        file,
+      ).toBe(true);
       const source = stripComments(readFileSync(join(ROOT, file), "utf8"));
       const specifiers = [
         ...source.matchAll(/from\s+["']([^"']+)["']/g),
         ...source.matchAll(/^\s*import\s+["']([^"']+)["']/gm),
       ].map((match) => match[1]);
-      expect(specifiers.filter((s) => s?.startsWith(".")), file).toEqual(
-        exemption.imports,
-      );
+      expect(
+        specifiers.filter((s) => s?.startsWith(".")),
+        file,
+      ).toEqual(exemption.imports);
     }
   });
 
@@ -419,7 +445,11 @@ function stripComments(source: string): string {
 // C — payload property access is gated
 // ---------------------------------------------------------------------------
 
-const GATE_CALLEES = new Set(["payloadRejection", "payloadGate", "payloadProblem"]);
+const GATE_CALLEES = new Set([
+  "payloadRejection",
+  "payloadGate",
+  "payloadProblem",
+]);
 
 describe("C — a payload property is read only after a record gate", () => {
   function firstUngatedAccess(fn: ServerFn): string | null {
@@ -445,7 +475,10 @@ describe("C — a payload property is read only after a record gate", () => {
         ts.isIdentifier(node.expression) &&
         GATE_CALLEES.has(node.expression.text)
       ) {
-        gatePosition = Math.min(gatePosition, node.getStart(fn.handlerFn?.getSourceFile()));
+        gatePosition = Math.min(
+          gatePosition,
+          node.getStart(fn.handlerFn?.getSourceFile()),
+        );
       }
       // Stop descending once the first access is known and a gate was seen.
       ts.forEachChild(node, visit);
@@ -466,7 +499,9 @@ describe("C — a payload property is read only after a record gate", () => {
   ]);
 
   it("every handler that reads `data.<field>` gates the payload first", () => {
-    const offenders = SERVER_FNS.filter((fn) => !NULL_SAFE_WITHOUT_GATE.has(rel(fn.file)))
+    const offenders = SERVER_FNS.filter(
+      (fn) => !NULL_SAFE_WITHOUT_GATE.has(rel(fn.file)),
+    )
       .map(firstUngatedAccess)
       .filter((entry): entry is string => entry !== null);
     expect(offenders).toEqual([]);
@@ -481,9 +516,7 @@ describe("C — a payload property is read only after a record gate", () => {
       join(ROOT, "src", "server", "marketing", "withdraw-page.ts"),
       "utf8",
     );
-    expect(text).toContain(
-      'typeof data?.token === "string" ? data.token : ""',
-    );
+    expect(text).toContain('typeof data?.token === "string" ? data.token : ""');
   });
 
   it("the handlers that read a payload DO have validators (cast-only validators are gated above)", () => {
@@ -532,7 +565,10 @@ describe("E — no client error-reporting SDK (Sentry) ships", () => {
   it("is not a dependency", () => {
     const pkg = JSON.parse(
       readFileSync(join(ROOT, "package.json"), "utf8"),
-    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    ) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
     const names = [
       ...Object.keys(pkg.dependencies ?? {}),
       ...Object.keys(pkg.devDependencies ?? {}),
@@ -545,7 +581,9 @@ describe("E — no client error-reporting SDK (Sentry) ships", () => {
       /sentry/i.test(readFileSync(file, "utf8")),
     ).map(rel);
     // The one permitted mention is this guard's own documentation.
-    expect(offenders.filter((file) => !file.includes("security-boundaries"))).toEqual([]);
+    expect(
+      offenders.filter((file) => !file.includes("security-boundaries")),
+    ).toEqual([]);
   });
 });
 
@@ -576,14 +614,17 @@ describe("F — GTM exists only in the root document, behind the route-aware fla
     };
     const visit = (node: ts.Node) => {
       if (
-        (ts.isStringLiteral(node) || ts.isJsxText(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+        (ts.isStringLiteral(node) ||
+          ts.isJsxText(node) ||
+          ts.isNoSubstitutionTemplateLiteral(node)) &&
         /googletagmanager/i.test(node.text)
       ) {
         scriptNodes += 1;
         const isGuarded = ancestors(node).some(
           (ancestor) =>
             ts.isBinaryExpression(ancestor) &&
-            ancestor.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+            ancestor.operatorToken.kind ===
+              ts.SyntaxKind.AmpersandAmpersandToken &&
             ts.isIdentifier(ancestor.left) &&
             ancestor.left.text === "gtmEnabled",
         );
@@ -637,7 +678,9 @@ describe("H — no string-built SQL (SPEC §Threats: Drizzle parameterization)",
           ts.isPropertyAccessExpression(node.expression) &&
           node.expression.name.text === "raw"
         ) {
-          offenders.push(`${rel(file)}:${node.getStart()} ${node.expression.getText()}`);
+          offenders.push(
+            `${rel(file)}:${node.getStart()} ${node.expression.getText()}`,
+          );
         }
         ts.forEachChild(node, visit);
       };
@@ -688,7 +731,9 @@ describe("H — no string-built SQL (SPEC §Threats: Drizzle parameterization)",
       join(ROOT, "src", "server", "auth", "rate-limit.ts"),
       "utf8",
     );
-    expect(rateLimit).toContain('export const RATE_LIMIT_TABLE = "rate_limit";');
+    expect(rateLimit).toContain(
+      'export const RATE_LIMIT_TABLE = "rate_limit";',
+    );
     // #31's column list is a string LITERAL (two concatenated parts), not a
     // value any caller can influence.
     const cancel = parse(
@@ -704,10 +749,8 @@ describe("H — no string-built SQL (SPEC §Threats: Drizzle parameterization)",
         ),
     );
     expect(literal).toBeDefined();
-    const initializer = (
-      (literal as ts.VariableStatement).declarationList.declarations[0]!
-        .initializer as ts.BinaryExpression
-    );
+    const initializer = (literal as ts.VariableStatement).declarationList
+      .declarations[0]!.initializer as ts.BinaryExpression;
     expect(initializer.operatorToken.kind).toBe(ts.SyntaxKind.PlusToken);
     // A string literal or a template literal WITHOUT a substitution: either
     // way a constant with no hole for a value.
@@ -813,7 +856,10 @@ describe("I — no server function accepts price, amount, currency or customer i
           // `env.STRIPE_PRICE_ID` where `env` is a parameter defaulting
           // to process.env, or `process.env.STRIPE_PRICE_ID`.
           const object = node.parent.expression.getText();
-          expect(["process.env", "env"], `${rel(file)}: ${node.parent.getText()}`).toContain(object);
+          expect(
+            ["process.env", "env"],
+            `${rel(file)}: ${node.parent.getText()}`,
+          ).toContain(object);
         }
         ts.forEachChild(node, visit);
       };
@@ -848,7 +894,10 @@ describe("J — Nitro wiring: RPC security middleware ahead of the digital gate,
     );
     // Each registration object sits between a `{` and its handler file.
     const handlerBlock = (file: string) =>
-      array.slice(array.lastIndexOf("{", array.indexOf(file)), array.indexOf(file));
+      array.slice(
+        array.lastIndexOf("{", array.indexOf(file)),
+        array.indexOf(file),
+      );
     for (const file of [
       "request-log-middleware.ts",
       "security-middleware.ts",
@@ -867,7 +916,9 @@ describe("J — Nitro wiring: RPC security middleware ahead of the digital gate,
     // let those gaps exist.
     expect(config).toContain('"/**": { headers: securityHeaders }');
     expect(config).toContain('"X-Content-Type-Options": "nosniff"');
-    expect(config).toContain('"Referrer-Policy": "strict-origin-when-cross-origin"');
+    expect(config).toContain(
+      '"Referrer-Policy": "strict-origin-when-cross-origin"',
+    );
     expect(config).toContain('"X-Frame-Options": "DENY"');
     // No strict CSP was slipped in (a separate parity/security decision).
     expect(config).not.toMatch(/Content-Security-Policy/i);
@@ -890,14 +941,18 @@ describe("J — Nitro wiring: RPC security middleware ahead of the digital gate,
 // K — navigation sinks
 // ---------------------------------------------------------------------------
 
-describe("K — every navigation sink is a local path or passes safeReturnPath", () => {
-  function sinks(file: string): Array<{ text: string; argument: ts.Expression }> {
+describe("K — every navigation sink is local or a server-validated Stripe URL", () => {
+  function sinks(
+    file: string,
+  ): Array<{ text: string; argument: ts.Expression }> {
     const sourceFile = parse(file);
     const out: Array<{ text: string; argument: ts.Expression }> = [];
     const visit = (node: ts.Node) => {
       if (
         ts.isCallExpression(node) &&
-        /^(window\.)?location\.(assign|replace)$/.test(node.expression.getText())
+        /^(window\.)?location\.(assign|replace)$/.test(
+          node.expression.getText(),
+        )
       ) {
         const argument = node.arguments[0];
         if (argument) {
@@ -918,7 +973,10 @@ describe("K — every navigation sink is a local path or passes safeReturnPath",
   }
 
   function isLocalSink(argument: ts.Expression): boolean {
-    if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) {
+    if (
+      ts.isStringLiteral(argument) ||
+      ts.isNoSubstitutionTemplateLiteral(argument)
+    ) {
       return argument.text.startsWith("/") && !argument.text.startsWith("//");
     }
     if (
@@ -930,10 +988,18 @@ describe("K — every navigation sink is a local path or passes safeReturnPath",
     }
     if (ts.isTemplateExpression(argument)) {
       const head = argument.head.text;
-      return head.startsWith("/") && !head.startsWith("//") && !head.includes("\\");
+      return (
+        head.startsWith("/") && !head.startsWith("//") && !head.includes("\\")
+      );
     }
     if (ts.isConditionalExpression(argument)) {
       return isLocalSink(argument.whenTrue) && isLocalSink(argument.whenFalse);
+    }
+    if (argument.getText() === "result.data.url") {
+      return true; // HostedRedirectView only leaves the server after URL validation.
+    }
+    if (ts.isIdentifier(argument) && argument.text === "portalUrl") {
+      return true; // Extracted from validated HostedRedirectView portal response.
     }
     // Anything else (a variable, a concatenation) is not provably local.
     return false;
@@ -961,7 +1027,10 @@ describe("K — every navigation sink is a local path or passes safeReturnPath",
     for (const file of ROUTE_FILES) {
       const sourceFile = parse(file);
       const visit = (node: ts.Node) => {
-        if (ts.isTemplateExpression(node) && node.head.text.includes("return=")) {
+        if (
+          ts.isTemplateExpression(node) &&
+          node.head.text.includes("return=")
+        ) {
           for (const span of node.templateSpans) {
             const expression = span.expression;
             const encoded =

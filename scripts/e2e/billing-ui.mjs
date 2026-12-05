@@ -99,7 +99,10 @@ async function newPage(ignoreHttpsErrors = true) {
 async function saveShot(page, filename) {
   if (!screenshotDir) return;
   mkdirSync(screenshotDir, { recursive: true });
-  await page.screenshot({ path: join(screenshotDir, filename), fullPage: true });
+  await page.screenshot({
+    path: join(screenshotDir, filename),
+    fullPage: true,
+  });
 }
 
 function signedWebhookHeaders(body) {
@@ -203,6 +206,7 @@ function startMockStripe(port, runId) {
   const base = `http://127.0.0.1:${port}`;
   const state = {
     requests: [],
+    failNext: new Set(),
     prices: new Map([[EXPECTED_PRICE_ID, planPrice()]]),
     checkoutSessions: new Map(),
     subscriptions: new Map(),
@@ -250,6 +254,12 @@ function startMockStripe(port, runId) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(payload));
     };
+
+    if (state.failNext.delete(`${req.method} ${url.pathname}`)) {
+      return json(503, {
+        error: { type: "api_error", message: "Mock Stripe unavailable" },
+      });
+    }
 
     if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
       const n = state.seq++;
@@ -422,7 +432,9 @@ function startMockStripe(port, runId) {
       return;
     }
 
-    return json(404, { error: { message: `Unhandled ${req.method} ${url.pathname}` } });
+    return json(404, {
+      error: { message: `Unhandled ${req.method} ${url.pathname}` },
+    });
   });
 
   return new Promise((resolve) => {
@@ -459,7 +471,9 @@ async function runCloudPhase() {
       );
     }
 
-    section("Authenticated cloud user: onboarding → Checkout → verified active");
+    section(
+      "Authenticated cloud user: onboarding → Checkout → verified active",
+    );
     await drainMailpit();
     const email = `checkout-ui-${runId}@test.example`;
     const password = "billing-ui-pass-123456";
@@ -496,6 +510,24 @@ async function runCloudPhase() {
       );
       await saveShot(page, "01-billing-not-subscribed.png");
 
+      // Error Handling row 12: Stripe failures give a retryable inline notice.
+      mock.state.failNext.add("POST /v1/checkout/sessions");
+      await page.getByRole("button", { name: /Subscribe/ }).click();
+      await page
+        .getByText(
+          "Checkout is temporarily unavailable. Try again in a moment.",
+        )
+        .waitFor();
+      check("Checkout Stripe outage shows a retryable inline notice", true);
+      await Promise.all([
+        page.waitForURL(
+          new RegExp(`^${mock.base}/hosted/checkout/cs_test_e2e_`),
+          { timeout: 20000 },
+        ),
+        page.getByRole("button", { name: /Subscribe/ }).click(),
+      ]);
+      await page.goto(`${browserUrl}/app/billing`, { waitUntil: "load" });
+
       // FR-28/FR-34: the server must verify the configured Price IS the plan
       // the page advertises before it creates a Checkout session. Serve
       // Prices that are not the plan and prove Subscribe is refused each
@@ -509,7 +541,11 @@ async function runCloudPhase() {
       for (const [label, notThePlan] of [
         [
           "USD 1 monthly",
-          planPrice({ currency: "usd", unit_amount: 100, unit_amount_decimal: "100" }),
+          planPrice({
+            currency: "usd",
+            unit_amount: 100,
+            unit_amount_decimal: "100",
+          }),
         ],
         [
           "SGD 50 billed yearly",
@@ -558,8 +594,12 @@ async function runCloudPhase() {
         window.__checkoutRpcs = [];
         const orig = window.fetch.bind(window);
         window.fetch = async (...args) => {
-          const url = typeof args[0] === "string" ? args[0] : (args[0]?.url ?? "");
-          if (url.includes("_serverFn") && (args[1]?.method ?? "").toUpperCase() === "POST") {
+          const url =
+            typeof args[0] === "string" ? args[0] : (args[0]?.url ?? "");
+          if (
+            url.includes("_serverFn") &&
+            (args[1]?.method ?? "").toUpperCase() === "POST"
+          ) {
             window.__checkoutRpcs.push(url);
           }
           return orig(...args);
@@ -567,9 +607,12 @@ async function runCloudPhase() {
       });
 
       await Promise.all([
-        page.waitForURL(new RegExp(`^${mock.base}/hosted/checkout/cs_test_e2e_`), {
-          timeout: 20000,
-        }),
+        page.waitForURL(
+          new RegExp(`^${mock.base}/hosted/checkout/cs_test_e2e_`),
+          {
+            timeout: 20000,
+          },
+        ),
         page.click('button:has-text("Subscribe — SGD 5/month")'),
       ]);
       check(
@@ -632,7 +675,8 @@ async function runCloudPhase() {
       await page.fill("#new-nickname", "Sunny");
       await page.click("form:has(#new-nickname) button[type=submit]");
       await page.waitForFunction(
-        () => (document.querySelector("main")?.textContent ?? "").includes("Sunny"),
+        () =>
+          (document.querySelector("main")?.textContent ?? "").includes("Sunny"),
         undefined,
         { timeout: 15000 },
       );
@@ -651,7 +695,10 @@ async function runCloudPhase() {
         undefined,
         { timeout: 15000 },
       );
-      check("foreign Checkout session return rejected with not-found notice", true);
+      check(
+        "foreign Checkout session return rejected with not-found notice",
+        true,
+      );
 
       // Open Stripe Billing Portal from Active state.
       await page.goto(`${browserUrl}/app/billing`, { waitUntil: "load" });
@@ -680,6 +727,17 @@ async function runCloudPhase() {
         page.click("#return-app"),
       ]);
       check("Portal return link lands back on /app/billing", true);
+
+      mock.state.failNext.add("POST /v1/billing_portal/sessions");
+      await page
+        .getByRole("button", { name: "Manage billing in Stripe" })
+        .click();
+      await page
+        .getByText(
+          "The Billing Portal is temporarily unavailable. Try again in a moment.",
+        )
+        .waitFor();
+      check("Portal Stripe outage shows a retryable inline notice", true);
 
       // Transition mirror to cancel_at_period_end via signed webhook → capture screenshot.
       const row = (
@@ -876,5 +934,7 @@ if (values.phase === "cloud") {
   process.exit(2);
 }
 
-console.log(`\nE2E billing-ui (${values.phase}): ${passes} passed, ${failures} failed`);
+console.log(
+  `\nE2E billing-ui (${values.phase}): ${passes} passed, ${failures} failed`,
+);
 if (failures > 0) process.exit(1);

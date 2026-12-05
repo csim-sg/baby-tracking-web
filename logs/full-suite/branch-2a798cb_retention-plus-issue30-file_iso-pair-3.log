@@ -1,0 +1,50 @@
+### source: /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout
+### head: 2a798cbd38db44610b7b9ba0b820fa1d45946f88
+### db: tb30_b30 (fresh)  files: tests/integration/account-retention.test.ts tests/integration/billing-checkout-portal.test.ts  start: 2026-12-05T06:10:26Z
+
+> migrate
+> node --experimental-strip-types scripts/migrate.mjs
+
+migrate: target postgres://***@127.0.0.1:57430/tb30_b30
+migrate: auth runner plan: {"tablesToCreate":["user","session","account","verification"],"tablesToAlter":[],"indexesToAdd":[],"unsafeChanges":[]}
+migrate: auth runner applied (idempotent catalog diff; statement-per-statement; no state table)
+migrate: application schema present before run: no (idempotent re-run expected when yes)
+migrate: applied 0001_initial_schema.sql (one transaction, idempotent)
+migrate: applied 0002_rate_limit.sql (one transaction, idempotent)
+migrate: applied 0003_marketing_consent.sql (one transaction, idempotent)
+migrate: applied 0004_subscription_access_end.sql (one transaction, idempotent)
+migrate: OK — 4 application migration file(s) verified applied; forward-only; re-run is a no-op
+
+ RUN  v5.1.2 /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout
+
+stdout | tests/integration/billing-checkout-portal.test.ts > Cloud Checkout, Portal, ownership verification & self-host 404 (issue #30)
+[billing-clock] billing clock seam inactive (wall clock)
+
+ ✓ tests/integration/billing-checkout-portal.test.ts (3 tests) 1511ms
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints
+[billing-clock] billing clock seam inactive (wall clock)
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > self-host account deletion works with zero Stripe configuration (AC-12/AC-14)
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"selfhost","outcome":"deleted"}
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > billing-only onboarding account can delete; locked account has no login or settings exception (FR-11/OD-01)
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > user-initiated deletion runs the same locked sequence: it cancels the subscription the LOCKED mirror names
+{"timestamp":"2026-12-10T00:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+ ✓ tests/integration/account-retention.test.ts (16 tests) 4204ms
+   ✓ account deletion, child deletion, and locked retention purge (#31) (16)
+     ✓ cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints 1250ms
+     ✓ retention purge enforces controlled-clock boundaries, Stripe cancel failure/retry, untouched accounts, idempotency, batch limit, and self-host safety 979ms
+     ✓ one-shot CLI command runs dry-run and real-run with clean counts-only log hygiene (FR-38; AC-14/AC-16) 476ms
+
+ Test Files  2 passed (2)
+      Tests  19 passed (19)
+   Start at  14:10:27
+   Duration  5.05s (tests 88%, import 11%, transform 1%)
+
+vitest-exit=0

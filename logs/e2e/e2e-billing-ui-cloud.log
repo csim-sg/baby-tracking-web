@@ -1,0 +1,24 @@
+### billing-ui cloud  head=a236d5c27b81951266fcbfd69dabb966552bdf98  2026-12-05T06:29:50Z
+
+=== Unauthenticated cloud /app/billing gate ===
+  PASS  GET /app/billing unauthenticated → 302 to /sign-in?return=%2Fapp%2Fbilling (no-store)
+  PASS  GET /app/billing/extra → 404 JSON
+
+=== Authenticated cloud user: onboarding → Checkout → verified active ===
+  PASS  dashboard shows subscription required and Billing link
+  PASS  billing page displays Not subscribed, SGD 5/month, policy rules, and no GST/tax text
+  PASS  Subscribe button redirected to hosted Checkout
+  PASS  Checkout wire request sends server STRIPE_PRICE_ID, subscription mode, user binding, no tax/adaptive/trials
+  PASS  Checkout return verified ownership, activated subscription, and stripped session_id from URL
+  PASS  active subscriber can create child profiles on /app
+  PASS  foreign Checkout session return rejected with not-found notice
+  PASS  Portal created with period-end cancel config and redirected to hosted Portal
+  PASS  Portal return link lands back on /app/billing
+  PASS  signed cancel_at_period_end webhook → 200
+  PASS  billing page renders Canceling at period end state
+  PASS  signed past_due webhook → 200
+  PASS  billing page renders 7-day failed-renewal grace state
+  PASS  mobile 375px viewport has no horizontal overflow
+
+E2E billing-ui (cloud): 16 passed, 0 failed
+e2e-exit=0

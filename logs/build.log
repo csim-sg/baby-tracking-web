@@ -1,0 +1,193 @@
+
+> build
+> vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 1754 modules transformed.
+rendering chunks...
+computing gzip size...
+.output/public/assets/index-mNoF5n2A.css            37.59 kB │ gzip:   8.85 kB
+.output/public/assets/sheet-config-BSoHK4Jt.js       0.57 kB │ gzip:   0.41 kB
+.output/public/assets/_-BWIyW_qR.js                  0.62 kB │ gzip:   0.39 kB
+.output/public/assets/forgot-password-DUUBMKBA.js    1.26 kB │ gzip:   0.73 kB
+.output/public/assets/reset-password-DTKOUt1l.js     1.61 kB │ gzip:   0.86 kB
+.output/public/assets/route-BV0A-IlC.js              1.70 kB │ gzip:   0.59 kB
+.output/public/assets/sign-in-CXkBcS90.js            1.90 kB │ gzip:   0.96 kB
+.output/public/assets/sign-up-yLn-v09D.js            2.08 kB │ gzip:   0.99 kB
+.output/public/assets/-auth-ui-DVtggVbe.js           2.50 kB │ gzip:   1.02 kB
+.output/public/assets/withdraw-DTXb1EVG.js           2.52 kB │ gzip:   0.82 kB
+.output/public/assets/verify-email-DX3xR4gH.js       2.75 kB │ gzip:   1.15 kB
+.output/public/assets/toilet-DJFRwHXx.js             4.74 kB │ gzip:   2.16 kB
+.output/public/assets/logs-SoLLkk3S.js               5.69 kB │ gzip:   1.89 kB
+.output/public/assets/app-H_837VcQ.js                6.52 kB │ gzip:   1.90 kB
+.output/public/assets/templates-DIk76Bsx.js          6.52 kB │ gzip:   1.89 kB
+.output/public/assets/print-RJPX80RK.js              7.94 kB │ gzip:   3.13 kB
+.output/public/assets/react-DvXU6kJ2.js              8.41 kB │ gzip:   3.23 kB
+.output/public/assets/_id-DxR_q2UJ.js                8.45 kB │ gzip:   2.12 kB
+.output/public/assets/settings-B7kqb48L.js          10.30 kB │ gzip:   2.87 kB
+.output/public/assets/billing-CAio5nTU.js           13.18 kB │ gzip:   3.47 kB
+.output/public/assets/_date-Cw4MeAMI.js             16.02 kB │ gzip:   4.00 kB
+.output/public/assets/routes-Bztu0t4V.js            18.03 kB │ gzip:   6.02 kB
+.output/public/assets/createServerFn-DYVBF7T2.js    38.46 kB │ gzip:  13.27 kB
+.output/public/assets/index-C2kpXXID.js            309.58 kB │ gzip: 100.44 kB
+
+✓ built in 1.69s
+vite v8.3.8 building ssr environment for production...
+transforming...
+✓ 223 modules transformed.
+rendering chunks...
+computing gzip size...
+node_modules/.nitro/vite/services/ssr/nitro-service.json                               0.02 kB │ gzip:  0.04 kB
+node_modules/.nitro/vite/services/ssr/assets/router-mNoF5n2A.css                      37.59 kB │ gzip:  8.85 kB
+node_modules/.nitro/vite/services/ssr/assets/kysely-adapter-Cj_QZw5p.js                0.05 kB │ gzip:  0.07 kB
+node_modules/.nitro/vite/services/ssr/assets/start-COmmreO7.js                         0.12 kB │ gzip:  0.12 kB
+node_modules/.nitro/vite/services/ssr/assets/empty-plugin-adapters-CeyhLWeJ.js         0.20 kB │ gzip:  0.14 kB
+node_modules/.nitro/vite/services/ssr/assets/rolldown-runtime-DDijeYup.js              0.33 kB │ gzip:  0.23 kB
+node_modules/.nitro/vite/services/ssr/assets/createServerRpc-cwhBdcVU.js               0.35 kB │ gzip:  0.24 kB
+node_modules/.nitro/vite/services/ssr/assets/createSsrRpc-d_oSGH4g.js                  0.48 kB │ gzip:  0.31 kB
+node_modules/.nitro/vite/services/ssr/assets/envelope-OwpH2phh.js                      1.26 kB │ gzip:  0.55 kB
+node_modules/.nitro/vite/services/ssr/assets/server-flags-DC0-xR6_.js                  1.46 kB │ gzip:  0.63 kB
+node_modules/.nitro/vite/services/ssr/assets/_-PsYB6h_x.js                             1.47 kB │ gzip:  0.84 kB
+node_modules/.nitro/vite/services/ssr/assets/email-CquiMWsj.js                         1.60 kB │ gzip:  0.86 kB
+node_modules/.nitro/vite/services/ssr/assets/withdraw-page-C8F05NPq.js                 1.83 kB │ gzip:  0.95 kB
+node_modules/.nitro/vite/services/ssr/assets/templates-fns-Dcy5VZ-L.js                 2.01 kB │ gzip:  0.99 kB
+node_modules/.nitro/vite/services/ssr/assets/children-fns-DvosfSZG.js                  2.31 kB │ gzip:  1.18 kB
+node_modules/.nitro/vite/services/ssr/assets/forgot-password-DEtbjEWU.js               2.42 kB │ gzip:  1.09 kB
+node_modules/.nitro/vite/services/ssr/assets/logs-fns-CTfBgcKF.js                      2.70 kB │ gzip:  1.46 kB
+node_modules/.nitro/vite/services/ssr/assets/sign-in-ChmcAuCb.js                       2.80 kB │ gzip:  1.10 kB
+node_modules/.nitro/vite/services/ssr/assets/reset-password-D6sVlFyb.js                3.06 kB │ gzip:  1.28 kB
+node_modules/.nitro/vite/services/ssr/assets/route-C7pYBj8z.js                         3.30 kB │ gzip:  1.23 kB
+node_modules/.nitro/vite/services/ssr/assets/-auth-ui-BmTQZ4Gf.js                      3.40 kB │ gzip:  1.25 kB
+node_modules/.nitro/vite/services/ssr/assets/runtime-config-C5IsiLV3.js                3.71 kB │ gzip:  1.37 kB
+node_modules/.nitro/vite/services/ssr/assets/sign-up-BT0gE1RQ.js                       3.77 kB │ gzip:  1.46 kB
+node_modules/.nitro/vite/services/ssr/assets/withdraw-qNLk7-xA.js                      4.49 kB │ gzip:  1.60 kB
+node_modules/.nitro/vite/services/ssr/assets/tokens-CKhUk-Uq.js                        4.83 kB │ gzip:  2.06 kB
+node_modules/.nitro/vite/services/ssr/assets/_tanstack-start-manifest_v-DPazqHBb.js    4.90 kB │ gzip:  0.93 kB
+node_modules/.nitro/vite/services/ssr/assets/verify-email-DJ5LIdzR.js                  4.93 kB │ gzip:  1.74 kB
+node_modules/.nitro/vite/services/ssr/assets/fns-B2I2Rmbx.js                           5.02 kB │ gzip:  2.30 kB
+node_modules/.nitro/vite/services/ssr/assets/cancel-subscription-ChAdTC5n.js           5.32 kB │ gzip:  2.14 kB
+node_modules/.nitro/vite/services/ssr/assets/care-values-DZ1s0j5V.js                   5.36 kB │ gzip:  2.23 kB
+node_modules/.nitro/vite/services/ssr/assets/templates-fns-h6mewIiE.js                 5.44 kB │ gzip:  1.67 kB
+node_modules/.nitro/vite/services/ssr/assets/templates-CuYzSDo6.js                     6.18 kB │ gzip:  2.13 kB
+node_modules/.nitro/vite/services/ssr/assets/logs-fns-CA6mci0r.js                      6.30 kB │ gzip:  2.13 kB
+node_modules/.nitro/vite/services/ssr/assets/sheet-config-DovWnHmP.js                  6.97 kB │ gzip:  2.85 kB
+node_modules/.nitro/vite/services/ssr/assets/client-6G9tCIph.js                        8.72 kB │ gzip:  3.00 kB
+node_modules/.nitro/vite/services/ssr/assets/children-fns-DAheL-4m.js                  8.93 kB │ gzip:  3.06 kB
+node_modules/.nitro/vite/services/ssr/assets/logs-BBa8GoMN.js                          9.07 kB │ gzip:  2.77 kB
+node_modules/.nitro/vite/services/ssr/assets/templates-Bcz0lkIR.js                    10.41 kB │ gzip:  2.60 kB
+node_modules/.nitro/vite/services/ssr/assets/app-BcgK159B.js                          10.45 kB │ gzip:  2.63 kB
+node_modules/.nitro/vite/services/ssr/assets/logs-Crt-O4bi.js                         10.62 kB │ gzip:  3.68 kB
+node_modules/.nitro/vite/services/ssr/assets/account-delete-fns-C-WouTru.js           12.30 kB │ gzip:  4.30 kB
+node_modules/.nitro/vite/services/ssr/assets/_id-DU3Mtljx.js                          13.50 kB │ gzip:  3.04 kB
+node_modules/.nitro/vite/services/ssr/assets/print-B8CrHDjI.js                        16.44 kB │ gzip:  5.59 kB
+node_modules/.nitro/vite/services/ssr/assets/entries-fns-Ce5EZiOi.js                  18.47 kB │ gzip:  5.35 kB
+node_modules/.nitro/vite/services/ssr/assets/settings-CinxPnc3.js                     19.30 kB │ gzip:  5.19 kB
+node_modules/.nitro/vite/services/ssr/assets/settings-fns-BCI2QPbN.js                 19.61 kB │ gzip:  7.56 kB
+node_modules/.nitro/vite/services/ssr/assets/billing-t5uSJTDr.js                      19.69 kB │ gzip:  4.62 kB
+node_modules/.nitro/vite/services/ssr/assets/fns-BwIs65qc.js                          19.72 kB │ gzip:  5.47 kB
+node_modules/.nitro/vite/services/ssr/assets/router-C7-AZdug.js                       23.09 kB │ gzip:  7.48 kB
+node_modules/.nitro/vite/services/ssr/assets/routes-C5e5npkh.js                       24.85 kB │ gzip:  6.55 kB
+node_modules/.nitro/vite/services/ssr/assets/entitlement-CHtdmhmN.js                  26.52 kB │ gzip:  9.29 kB
+node_modules/.nitro/vite/services/ssr/assets/_date-CTuLSy3R.js                        28.27 kB │ gzip:  6.68 kB
+node_modules/.nitro/vite/services/ssr/assets/fns-Bafh0E9n.js                          30.98 kB │ gzip:  8.52 kB
+node_modules/.nitro/vite/services/ssr/index.js                                       109.22 kB │ gzip: 28.51 kB
+node_modules/.nitro/vite/services/ssr/assets/guard-Cn6LFlXC.js                       393.43 kB │ gzip: 96.81 kB
+
+✓ built in 1.11s
+
+[nitro] ◐ Building [Nitro] (preset: node-server, compatibility: 2026-12-05)
+[nitro] ✔ Generated public .output/public
+vite v8.3.8 building nitro environment for production...
+transforming...
+✓ 2950 modules transformed.
+rendering chunks...
+computing gzip size...
+.output/server/_ssr/kysely-adapter-Cj_QZw5p.mjs                0.10 kB │ gzip:   0.10 kB
+.output/server/_ssr/start-COmmreO7.mjs                         0.12 kB │ gzip:   0.11 kB
+.output/server/_ssr/empty-plugin-adapters-CeyhLWeJ.mjs         0.21 kB │ gzip:   0.15 kB
+.output/server/_chunks/core.mjs                                0.23 kB │ gzip:   0.17 kB
+.output/server/_ssr/createServerRpc-cwhBdcVU.mjs               0.35 kB │ gzip:   0.25 kB
+.output/server/_ssr/rolldown-runtime-DDijeYup.mjs              0.38 kB │ gzip:   0.27 kB
+.output/server/_libs/better-auth.mjs                           0.39 kB │ gzip:   0.21 kB
+.output/server/_chunks/ssr-renderer.mjs                        1.13 kB │ gzip:   0.56 kB
+.output/server/_ssr/envelope-OwpH2phh.mjs                      1.30 kB │ gzip:   0.58 kB
+.output/server/_ssr/server-flags-DC0-xR6_.mjs                  1.48 kB │ gzip:   0.66 kB
+.output/server/_ssr/email-CquiMWsj.mjs                         1.64 kB │ gzip:   0.89 kB
+.output/server/_-PsYB6h_x.mjs                                  1.67 kB │ gzip:   0.91 kB
+.output/server/_ssr/withdraw-page-C8F05NPq.mjs                 1.85 kB │ gzip:   0.97 kB
+.output/server/_runtime.mjs                                    1.89 kB │ gzip:   0.84 kB
+.output/server/_libs/better-auth__utils.mjs                    2.76 kB │ gzip:   1.02 kB
+.output/server/_ssr/forgot-password-DEtbjEWU.mjs               2.92 kB │ gzip:   1.19 kB
+.output/server/_libs/better-auth__kysely-adapter3.mjs          3.24 kB │ gzip:   1.09 kB
+.output/server/_libs/better-auth__kysely-adapter.mjs           3.26 kB │ gzip:   1.10 kB
+.output/server/_ssr/sign-in-ChmcAuCb.mjs                       3.30 kB │ gzip:   1.18 kB
+.output/server/_libs/lucide-react2.mjs                         3.47 kB │ gzip:   0.93 kB
+.output/server/_ssr/reset-password-D6sVlFyb.mjs                3.57 kB │ gzip:   1.37 kB
+.output/server/_ssr/route-C7pYBj8z.mjs                         3.69 kB │ gzip:   1.28 kB
+.output/server/_ssr/runtime-config-C5IsiLV3.mjs                3.75 kB │ gzip:   1.41 kB
+.output/server/_ssr/-auth-ui-BmTQZ4Gf.mjs                      3.86 kB │ gzip:   1.34 kB
+.output/server/_ssr/sign-up-BT0gE1RQ.mjs                       4.36 kB │ gzip:   1.54 kB
+.output/server/_ssr/tokens-CKhUk-Uq.mjs                        4.83 kB │ gzip:   2.08 kB
+.output/server/_tanstack-start-manifest_v-DPazqHBb.mjs         4.95 kB │ gzip:   0.96 kB
+.output/server/_ssr/withdraw-qNLk7-xA.mjs                      5.03 kB │ gzip:   1.67 kB
+.output/server/_ssr/cancel-subscription-ChAdTC5n.mjs           5.36 kB │ gzip:   2.17 kB
+.output/server/_libs/better-auth__kysely-adapter2.mjs          5.38 kB │ gzip:   1.76 kB
+.output/server/_chunks/entitlement.mjs                         5.40 kB │ gzip:   2.21 kB
+.output/server/_ssr/care-values-DZ1s0j5V.mjs                   5.44 kB │ gzip:   2.28 kB
+.output/server/_ssr/templates-fns-h6mewIiE.mjs                 5.46 kB │ gzip:   1.70 kB
+.output/server/_ssr/verify-email-DJ5LIdzR.mjs                  5.73 kB │ gzip:   1.83 kB
+.output/server/_ssr/templates-CuYzSDo6.mjs                     6.27 kB │ gzip:   2.18 kB
+.output/server/_ssr/logs-fns-CA6mci0r.mjs                      6.33 kB │ gzip:   2.16 kB
+.output/server/_ssr/sheet-config-DovWnHmP.mjs                  7.01 kB │ gzip:   2.89 kB
+.output/server/_ssr/client-6G9tCIph.mjs                        8.67 kB │ gzip:   3.02 kB
+.output/server/_ssr/children-fns-DAheL-4m.mjs                  8.96 kB │ gzip:   3.10 kB
+.output/server/_ssr/logs-BBa8GoMN.mjs                         10.21 kB │ gzip:   2.87 kB
+.output/server/_ssr/logs-Crt-O4bi.mjs                         10.68 kB │ gzip:   3.72 kB
+.output/server/_libs/lucide-react.mjs                         10.85 kB │ gzip:   2.77 kB
+.output/server/_ssr/templates-Bcz0lkIR.mjs                    11.61 kB │ gzip:   2.71 kB
+.output/server/_ssr/app-BcgK159B.mjs                          11.66 kB │ gzip:   2.74 kB
+.output/server/_libs/tanstack__history.mjs                    12.29 kB │ gzip:   3.64 kB
+.output/server/_ssr/account-delete-fns-C-WouTru.mjs           12.29 kB │ gzip:   4.32 kB
+.output/server/_id-DU3Mtljx.mjs                               15.29 kB │ gzip:   3.15 kB
+.output/server/_libs/noble__hashes.mjs                        15.63 kB │ gzip:   5.66 kB
+.output/server/_libs/better-auth__memory-adapter.mjs          15.73 kB │ gzip:   4.40 kB
+.output/server/_libs/seroval.mjs                              16.25 kB │ gzip:   3.88 kB
+.output/server/_libs/react.mjs                                16.43 kB │ gzip:   4.43 kB
+.output/server/_libs/@better-auth/telemetry+[...].mjs         17.03 kB │ gzip:   4.76 kB
+.output/server/_ssr/print-B8CrHDjI.mjs                        17.81 kB │ gzip:   5.68 kB
+.output/server/_ssr/entries-fns-Ce5EZiOi.mjs                  18.48 kB │ gzip:   5.37 kB
+.output/server/_ssr/settings-fns-BCI2QPbN.mjs                 19.41 kB │ gzip:   7.55 kB
+.output/server/_ssr/fns-BwIs65qc.mjs                          19.72 kB │ gzip:   5.50 kB
+.output/server/_ssr/settings-CinxPnc3.mjs                     21.30 kB │ gzip:   5.29 kB
+.output/server/_ssr/billing-t5uSJTDr.mjs                      21.73 kB │ gzip:   4.75 kB
+.output/server/_ssr/entitlement-CHtdmhmN.mjs                  26.43 kB │ gzip:   9.29 kB
+.output/server/_ssr/routes-C5e5npkh.mjs                       28.39 kB │ gzip:   6.71 kB
+.output/server/_date-CTuLSy3R.mjs                             30.78 kB │ gzip:   6.77 kB
+.output/server/_ssr/fns-Bafh0E9n.mjs                          30.98 kB │ gzip:   8.55 kB
+.output/server/_libs/@tanstack/react-router+[2...].mjs        34.13 kB │ gzip:   9.08 kB
+.output/server/_ssr/router-C7-AZdug.mjs                       34.51 kB │ gzip:  11.61 kB
+.output/server/_libs/noble__ciphers.mjs                       47.29 kB │ gzip:  14.64 kB
+.output/server/_libs/h3+rou3+srvx.mjs                         73.53 kB │ gzip:  19.21 kB
+.output/server/_ssr/ssr.mjs                                  107.48 kB │ gzip:  28.32 kB
+.output/server/_libs/@tanstack/router-core+[...].mjs         107.68 kB │ gzip:  25.62 kB
+.output/server/index.mjs                                     141.60 kB │ gzip:  42.91 kB
+.output/server/_libs/drizzle-orm.mjs                         149.17 kB │ gzip:  34.75 kB
+.output/server/_libs/drizzle-orm2.mjs                        177.53 kB │ gzip:  34.94 kB
+.output/server/_libs/@better-auth/kysely-adapter+[2...].mjs  218.82 kB │ gzip:  39.12 kB
+.output/server/_libs/@better-auth/core+[2...].mjs            280.10 kB │ gzip:  64.37 kB
+.output/server/_libs/@better-auth/kysely-adapter+[...].mjs   280.25 kB │ gzip:  47.33 kB
+.output/server/_libs/@better-auth/core+[...].mjs             286.60 kB │ gzip:  65.63 kB
+.output/server/_ssr/guard-Cn6LFlXC.mjs                       389.12 kB │ gzip:  96.13 kB
+.output/server/_libs/better-auth+defu+jose.mjs               402.20 kB │ gzip:  96.40 kB
+.output/server/_libs/nodemailer.mjs                          446.11 kB │ gzip: 114.25 kB
+.output/server/_libs/stripe.mjs                              591.26 kB │ gzip:  88.56 kB
+.output/server/_libs/@tanstack/react-router+[...].mjs        691.94 kB │ gzip: 147.01 kB
+
+[INEFFECTIVE_DYNAMIC_IMPORT] src/server/billing/stripe-client.ts is dynamically imported by src/server/billing/webhook-core.ts but also statically imported by src/server/billing/cancel-subscription.ts, src/server/billing/checkout-portal.ts, src/server/billing/reconcile.ts, src/server/billing/register-checks.ts, src/server/handlers/stripe-webhook.ts, dynamic import will not move module into another chunk.
+
+✓ built in 911ms
+ℹ Generated .output/nitro.json
+
+[nitro] ✔ You can preview this build using npx vite preview
+build-exit=0

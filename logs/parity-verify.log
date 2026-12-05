@@ -1,0 +1,23 @@
+
+> parity:verify
+> node scripts/parity/verify.mjs
+
+PARITY RUN SUMMARY
+mode:              verify
+build commit:      a236d5c27b81951266fcbfd69dabb966552bdf98
+baseline ref:      e2dbe589b118064b0ca31f71ba11d2bffc4c874f (captured 2026-11-25T14:57:34.877Z)
+browser:           Chromium 158.0.8127.88 (channel: chrome)
+server:            http://127.0.0.1:17632
+viewport widths:   1280, 820, 819, 560, 559
+media:             screen + print
+content extremes:  16x1, 7x2 (16x1 = 1d x 16 items; 7x2 = 2d x 7 items)
+matrix:            23 selectors (13 sheet + 10 chrome) x 53 properties -> 460 entries
+pdf gate:          16x1: 1 page(s), MediaBox 841.91998 x 594.95996 pt; 7x2: 1 page(s), MediaBox 841.91998 x 594.95996 pt
+paper rects:       16x1: 1122.515625 x 793.6875 px @ print; 7x2: 1122.515625 x 793.6875 px @ print
+fonts:             .hero h1=Nunito (loaded: true); .legend-item=DM Sans (loaded: true)
+selector inventory: 112 tokens, unresolved: 0, literally absent (element-styled): active, add-item, art-card, bottom-note, brand, brand-accent, brand-mark, choice-row, control-title, controls-card, download-link, eyebrow, field-label, hero, hero-art, hero-perks, icon-picker, icon-picker-menu, icon-picker-trigger, item-chips, language-fields, number, preview-footer, preview-head, section-heading, selected, step-label, tint-0, top-note, top-print, topbar
+differences:       0
+artifacts:         /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/scripts/parity/artifacts/verify-2026-12-05T06-29-09-607Z
+
+baseline document: /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/scripts/parity/baseline/baseline.json
+result:            PASS (empty diff)

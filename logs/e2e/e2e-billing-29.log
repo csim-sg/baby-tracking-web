@@ -1,0 +1,80 @@
+### billing.mjs (#29 regression)  2026-12-05T06:29:53Z
+
+=== Cloud readiness with the stripe check registered (FR-40/#29) ===
+  PASS  /readyz is 200 JSON (every check ok)
+  PASS  every catalog check is ok (database, auth, smtp, stripe)
+  PASS  mode is cloud and status ok
+  PASS  / stays 200 HTML with GTM on cloud (AC-01 untouched)
+  PASS  /healthz stays 200 JSON
+
+=== Identity setup: two verified cloud accounts (FR-05/FR-06) ===
+  PASS  verification email delivered for account A
+  PASS  account A verified and auto-signed-in to /app
+  PASS  account B verified and auto-signed-in to /app
+
+=== Billing-only onboarding: care denied, settings reachable (FR-11/FR-27) ===
+  PASS  dashboard shows the subscription requirement (server-side denial through the real loader)
+  PASS  settings page reachable for billing-only (FR-11)
+  PASS  billing-only export downloads (200 attachment)
+  PASS  billing-only export endpoint: 200 JSON, no-store
+
+=== Account B activated (mirror fixture); care surface works ===
+  PASS  captured the create-child mutation endpoint from real traffic
+  PASS  captured the exact wire payload of a care write
+
+=== Wire-level entitlement denial for billing-only (FR-27, direct server-op) ===
+  PASS  billing-only create-child → PAYMENT_REQUIRED envelope (no data)
+  PASS  no child row created for the billing-only account
+
+=== Account A activated; care surface works ===
+  PASS  full account dashboard serves care data (no denial notice)
+  PASS  full account can create a child (write entitlement granted)
+
+=== Pre-lock session captured in a second context (AC-10) ===
+  PASS  second (pre-lock) session signed in to /app
+
+=== Lock transition via customer.subscription.deleted (FR-33/OD-01) ===
+  PASS  valid signed deletion → 200 with "received":true
+  PASS  mirror canceled with the access-end timestamp set
+  PASS  ALL session rows of the user were revoked server-side
+  PASS  pre-lock session cannot reach /app (redirected to /sign-in)
+  PASS  pre-lock session cannot write (UNAUTHENTICATED envelope, no row)
+  PASS  no care row created through the pre-lock session
+  PASS  settings with the revoked cookie redirects to /sign-in
+  PASS  sign-in for the locked account is refused (uniform invalid-credentials message)
+  PASS  refused sign-in minted NO session row
+
+=== Idempotency and signature negatives (TR-07/FR-30) ===
+  PASS  duplicate delivery → 200 with "duplicate":true
+  PASS  duplicate recorded exactly once
+  PASS  missing signature → 400 invalid_signature
+  PASS  tampered body with a valid signature → 400
+  PASS  signature from a wrong secret → 400
+
+=== Transient failure answers 5xx and retries (FR-30/TR-07) ===
+  PASS  transient failure → 503 with webhook_retryable
+  PASS  retry after recovery → 200 with "received":true
+
+=== Resubscription: access-end timestamp cleared, access restored ===
+  PASS  resubscription created → 200 with "received":true
+  PASS  mirror active on the NEW subscription with the timestamp cleared
+  PASS  sign-in works again after resubscription
+
+=== Stripe unreachable: local grace retained, expired mirror never grants ===
+  PASS  past_due within grace keeps full access while Stripe is unreachable
+  PASS  expired grace under a Stripe outage still refuses sign-in
+  PASS  no session exists for the expired account
+
+=== Restore A to an active mirror (stable end state) ===
+  PASS  restore to active → 200 with "received":true
+
+=== Server log carries no payload, email or Stripe ids (FR-30/FR-38) ===
+  PASS  log contains no "billing-a-mxa1942l@test."
+  PASS  log contains no "billing-b-mxa1942l@test."
+  PASS  log contains no "cus_a_mxa1942l"
+  PASS  log contains no "sub_a_mxa1942l"
+  PASS  log contains no "client_reference_id"
+  PASS  log contains no "checkout.session"
+
+billing E2E: 48 passed, 0 failed
+e2e-exit=0

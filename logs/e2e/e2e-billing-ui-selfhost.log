@@ -1,0 +1,12 @@
+### billing-ui selfhost  head=a236d5c27b81951266fcbfd69dabb966552bdf98  2026-12-05T06:30:03Z
+
+=== Self-host billing 404 without Stripe (AC-12; FR-26) ===
+  PASS  GET /app/billing → 404 JSON
+  PASS  GET /app/billing/extra → 404 JSON
+  PASS  POST /api/stripe/webhook → 404 JSON
+  PASS  self-host /app nav has no Billing link
+  PASS  self-host /app/settings has no /app/billing link
+  PASS  authenticated self-host GET /app/billing → 404
+
+E2E billing-ui (selfhost): 6 passed, 0 failed
+e2e-exit=0

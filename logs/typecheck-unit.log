@@ -1,0 +1,53 @@
+head=a236d5c27b81951266fcbfd69dabb966552bdf98
+
+> typecheck
+> tsc --noEmit
+
+typecheck-exit=0
+
+ RUN  v5.1.2 /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout
+
+ ✓ tests/unit/log-print.test.ts (20 tests) 51ms
+ ✓ tests/unit/billing-clock.test.ts (21 tests) 73ms
+ ✓ tests/unit/readiness.test.ts (13 tests) 20ms
+ ✓ tests/unit/account-retention.test.ts (19 tests) 34ms
+ ✓ tests/unit/billing-clock-guard.test.ts (3 tests) 27ms
+ ✓ tests/unit/care-values.test.ts (20 tests) 24ms
+ ✓ tests/unit/marketing-boundary.test.ts (8 tests) 27ms
+ ✓ tests/unit/billing-webhook-fixtures.test.ts (19 tests) 26ms
+ ✓ tests/unit/readiness-registry.test.ts (1 test) 16ms
+ ✓ tests/unit/runtime-config.test.ts (18 tests) 21ms
+ ✓ tests/unit/marketing-withdraw-handler.test.ts (6 tests) 32ms
+ ✓ tests/unit/sheet-config.test.ts (24 tests) 18ms
+ ✓ tests/unit/marketing-tokens.test.ts (14 tests) 23ms
+ ✓ tests/unit/marketing-flags.test.ts (6 tests) 8ms
+stdout | tests/unit/billing-checkout-portal.test.ts
+[billing-clock] billing clock seam inactive (wall clock)
+
+ ✓ tests/unit/import-boundary.test.ts (4 tests) 10ms
+ ✓ tests/unit/billing-checkout-portal.test.ts (15 tests) 38ms
+ ✓ tests/unit/marketing-rules.test.ts (13 tests) 20ms
+ ✓ tests/unit/auth-email.test.ts (7 tests) 13ms
+ ✓ tests/unit/database-check.test.ts (6 tests) 24ms
+ ✓ tests/unit/export.test.ts (16 tests) 36ms
+ ✓ tests/unit/marketing-consent-state.test.ts (8 tests) 13ms
+ ✓ tests/unit/rate-limit-horizon.test.ts (6 tests) 11ms
+ ✓ tests/unit/billing-access-mapping.test.ts (6 tests) 9ms
+ ✓ tests/unit/auth-options.test.ts (8 tests) 11ms
+ ✓ tests/unit/marketing-suggestion-copy.test.ts (8 tests) 15ms
+ ✓ tests/unit/auth-values.test.ts (6 tests) 6ms
+ ✓ tests/unit/auth-origin.test.ts (12 tests) 8ms
+stdout | tests/unit/template-id.test.ts
+[billing-clock] billing clock seam inactive (wall clock)
+
+ ✓ tests/unit/template-id.test.ts (4 tests) 4ms
+
+ Test Files  28 passed (28)
+      Tests  311 passed (311)
+   Start at  14:32:08
+   Duration  3.31s (import 84%, transform 9%, tests 5%, worker 2%)
+
+    Isolate  28 workers spawned · ~193ms startup each (spawn + environment, per file)
+             at least ~580ms faster with isolate: false — reuses workers across files instead of one per file
+
+unit-exit=0

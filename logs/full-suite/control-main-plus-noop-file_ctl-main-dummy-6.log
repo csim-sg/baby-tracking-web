@@ -1,0 +1,225 @@
+### source: /tmp/tb30-verify/main-src
+### head: n/a (archive export)
+### db: tb30_main (fresh)  files:   start: 2026-12-05T06:17:00Z
+
+> migrate
+> node --experimental-strip-types scripts/migrate.mjs
+
+migrate: target postgres://***@127.0.0.1:57430/tb30_main
+migrate: auth runner plan: {"tablesToCreate":["user","session","account","verification"],"tablesToAlter":[],"indexesToAdd":[],"unsafeChanges":[]}
+migrate: auth runner applied (idempotent catalog diff; statement-per-statement; no state table)
+migrate: application schema present before run: no (idempotent re-run expected when yes)
+migrate: applied 0001_initial_schema.sql (one transaction, idempotent)
+migrate: applied 0002_rate_limit.sql (one transaction, idempotent)
+migrate: applied 0003_marketing_consent.sql (one transaction, idempotent)
+migrate: applied 0004_subscription_access_end.sql (one transaction, idempotent)
+migrate: OK — 4 application migration file(s) verified applied; forward-only; re-run is a no-op
+
+ RUN  v5.1.2 /tmp/tb30-verify/main-src
+
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password bounds are enforced (12–128) and sign-in errors are generic
+2026-12-05T06:17:03.775Z WARN [Better Auth]: Password is too short
+
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password bounds are enforced (12–128) and sign-in errors are generic
+2026-12-05T06:17:03.807Z WARN [Better Auth]: Password is too long
+
+stdout | tests/integration/billing.test.ts > cloud billing core (#29) > subscription.created for an unmapped customer is recorded, never applied (fail closed)
+[billing-clock] billing clock seam inactive (wall clock)
+
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password bounds are enforced (12–128) and sign-in errors are generic
+2026-12-05T06:17:04.219Z WARN [Better Auth]: Invalid password
+
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password bounds are enforced (12–128) and sign-in errors are generic
+2026-12-05T06:17:04.419Z WARN [Better Auth]: User not found
+
+ ✓ tests/integration/marketing-selection.test.ts (18 tests) 1028ms
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints
+[billing-clock] billing clock seam inactive (wall clock)
+
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password change (production helper) commits credential + revocation in ONE transaction: zero sessions, both cookies dead, clearing cookies only after commit
+2026-12-05T06:17:05.999Z WARN [Better Auth]: Invalid password
+
+ ✓ tests/integration/billing.test.ts (20 tests) 2485ms
+   ✓ cloud billing core (#29) (20)
+     ✓ subscription.created for an unmapped customer is recorded, never applied (fail closed) 1515ms
+stdout | tests/integration/export.test.ts > JSON export (#28) > endpoint core: authenticated request returns the attachment with no-store
+[billing-clock] billing clock seam inactive (wall clock)
+
+ ✓ tests/integration/export.test.ts (8 tests) 3994ms
+   ✓ JSON export (#28) (8)
+     ✓ endpoint core: authenticated request returns the attachment with no-store 366ms
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+ ✓ tests/integration/templates.test.ts (7 tests) 4934ms
+   ✓ sheet templates (#25) (7)
+     ✓ create with no config stores the domain default set; config_version 1; row persists 1403ms
+     ✓ the 50 cap is enforced; concurrent creates at the cap race safely under the advisory lock 1454ms
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password change: injected revocation failure ROLLS BACK the credential write (hash unchanged, both sessions still valid, no clearing cookies)
+2026-12-05T06:17:07.340Z ERROR [Better Auth]: error error: injected BEFORE DELETE failure (test)
+    at /home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/pg/lib/client.js:694:17
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async PostgresConnection.executeQuery (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/dialect/postgres/postgres-driver.js:134:28)
+    at async file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-executor/query-executor-base.js:39:24
+    at async file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/kysely.js:1130:20
+    at async #run (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/driver/single-connection-provider.js:24:16)
+    at async DefaultQueryExecutor.executeQuery (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-executor/query-executor-base.js:38:28)
+    at async DeleteQueryBuilder.execute (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-builder/delete-query-builder.js:448:24)
+    at async DeleteQueryBuilder.executeTakeFirst (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-builder/delete-query-builder.js:458:26)
+    at async Object.deleteMany (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/@better-auth/kysely-adapter/dist/index.mjs:683:19)
+    at PostgresConnection.executeQuery (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/dialect/postgres/postgres-driver.js:150:41)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-executor/query-executor-base.js:39:24
+    at async file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/kysely.js:1130:20
+    at async #run (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/driver/single-connection-provider.js:24:16)
+    at async DefaultQueryExecutor.executeQuery (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-executor/query-executor-base.js:38:28)
+    at async DeleteQueryBuilder.execute (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-builder/delete-query-builder.js:448:24)
+    at async DeleteQueryBuilder.executeTakeFirst (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/kysely/dist/query-builder/delete-query-builder.js:458:26)
+    at async Object.deleteMany (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/@better-auth/kysely-adapter/dist/index.mjs:683:19)
+    at async Object.deleteMany (file:///home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/@better-auth/core/dist/db/adapter/factory.mjs:699:16) {
+  length: 171,
+  severity: 'ERROR',
+  code: 'P0001',
+  detail: undefined,
+  hint: undefined,
+  position: undefined,
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: 'PL/pgSQL function tests_block_del_7c8a0ee35302_raise() line 1 at RAISE',
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'pl_exec.c',
+  line: '3897',
+  routine: 'exec_stmt_raise'
+}
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > self-host account deletion works with zero Stripe configuration (AC-12/AC-14)
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"selfhost","outcome":"deleted"}
+
+ ❯ tests/integration/logs.test.ts (10 tests | 1 failed) 5372ms
+   ❯ day logs and care entries (#26) (10)
+     ✓ creates a log with an immutable snapshot copy; duplicate child/date → 409 with the existing id 165ms
+     ✓ rejects invalid dates, foreign children and foreign templates as NOT_FOUND/VALIDATION 73ms
+     ✓ template edit and deletion never move a taken snapshot (AC-05; FR-15/FR-16) 93ms
+     ✓ entries: idempotent retry returns the same entry; different content conflicts; stale tokens conflict; immediate retry with the returned token succeeds (FR-19; D8/D11) 157ms
+     × entry validation: snapshot-derived index range (D9), time shape, length bounds 1083ms
+     ✓ the 300-entry cap holds; a retry at the cap returns the existing entry, not LIMIT (D8) 114ms
+     ✓ owner isolation: foreign log/entry ids read as NOT_FOUND; entries reach the owner only through day_log (FR-22; AC-04) 57ms
+     ✓ the UPDATE owner predicate is atomic: an ownership change inside the write window conflicts instead of writing (FR-22; reviewer loop-1 P2) 64ms
+     ✓ history: newest first, 30 per page, stable keyset across same-date children, child filter, foreign filter empty, malformed cursor VALIDATION (FR-20; TR-04; D12) 55ms
+     ✓ D13: tripping the entry-write limit rejects with a 429 envelope Response through the real limiter and policy 444ms
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > billing-only onboarding account can delete; locked account has no login or settings exception (FR-11/OD-01)
+{"timestamp":"2026-12-04T12:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+ ✓ tests/integration/rate-limit.test.ts (11 tests) 272ms
+ ✓ tests/unit/log-print.test.ts (20 tests) 100ms
+ ✓ tests/unit/billing-clock.test.ts (21 tests) 88ms
+ ✓ tests/integration/schema.test.ts (12 tests) 3705ms
+   ✓ PostgreSQL schema and owner constraints (#23) (12)
+     ✓ the real migration command succeeds and a second run is a safe no-op 2896ms
+ ✓ tests/integration/zz-schedule-dummy.test.ts (3 tests) 2741ms
+   ✓ schedule dummy (control experiment) (3)
+     ✓ waits 1033ms
+     ✓ waits 1002ms
+     ✓ waits 702ms
+ ✓ tests/integration/marketing.test.ts (9 tests) 647ms
+ ✓ tests/unit/account-retention.test.ts (19 tests) 76ms
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password reset (revokeSessionsOnPasswordReset) commits token + password + revocation in the library's ONE transaction: zero sessions, both cookies dead, old password rejected
+2026-12-05T06:17:09.367Z WARN [Better Auth]: Invalid password
+
+ ✓ tests/unit/billing-clock-guard.test.ts (3 tests) 36ms
+ ✓ tests/unit/marketing-tokens.test.ts (14 tests) 31ms
+ ✓ tests/unit/marketing-withdraw-handler.test.ts (6 tests) 56ms
+ ✓ tests/unit/care-values.test.ts (20 tests) 62ms
+ ✓ tests/unit/marketing-boundary.test.ts (8 tests) 37ms
+ ✓ tests/unit/marketing-rules.test.ts (13 tests) 44ms
+stderr | tests/integration/auth-children.test.ts > auth lifecycle + child profiles (#24) > password reset: injected revocation failure ROLLS BACK token consumption + password write (hash byte-identical, session intact, safe to retry)
+2026-12-05T06:17:10.572Z WARN [Better Auth]: Invalid password
+
+ ✓ tests/unit/import-boundary.test.ts (4 tests) 13ms
+ ✓ tests/unit/database-check.test.ts (6 tests) 16ms
+ ✓ tests/unit/billing-webhook-fixtures.test.ts (19 tests) 87ms
+ ✓ tests/unit/export.test.ts (16 tests) 123ms
+ ✓ tests/unit/runtime-config.test.ts (18 tests) 41ms
+ ✓ tests/unit/marketing-flags.test.ts (6 tests) 22ms
+ ✓ tests/unit/readiness.test.ts (13 tests) 49ms
+ ✓ tests/unit/sheet-config.test.ts (24 tests) 36ms
+ ✓ tests/unit/marketing-consent-state.test.ts (8 tests) 25ms
+ ✓ tests/unit/readiness-registry.test.ts (1 test) 43ms
+ ✓ tests/unit/rate-limit-horizon.test.ts (6 tests) 17ms
+ ✓ tests/unit/auth-email.test.ts (7 tests) 12ms
+ ✓ tests/unit/billing-access-mapping.test.ts (6 tests) 12ms
+ ✓ tests/unit/marketing-suggestion-copy.test.ts (8 tests) 24ms
+ ✓ tests/unit/auth-options.test.ts (8 tests) 30ms
+ ✓ tests/unit/auth-origin.test.ts (12 tests) 22ms
+ ✓ tests/unit/auth-values.test.ts (6 tests) 15ms
+ ✓ tests/integration/auth-children.test.ts (11 tests) 11533ms
+   ✓ auth lifecycle + child profiles (#24) (11)
+     ✓ sign-up (no-SMTP self-host shape) creates the user and issues a DB session; sessions live in PostgreSQL 1413ms
+     ✓ password bounds are enforced (12–128) and sign-in errors are generic 651ms
+     ✓ password change (production helper) commits credential + revocation in ONE transaction: zero sessions, both cookies dead, clearing cookies only after commit 1489ms
+     ✓ password change: injected revocation failure ROLLS BACK the credential write (hash unchanged, both sessions still valid, no clearing cookies) 1537ms
+     ✓ wrong current password aborts before revocation: sessions unchanged (no over-revocation) 800ms
+     ✓ password reset (revokeSessionsOnPasswordReset) commits token + password + revocation in the library's ONE transaction: zero sessions, both cookies dead, old password rejected 1077ms
+     ✓ password reset: injected revocation failure ROLLS BACK token consumption + password write (hash byte-identical, session intact, safe to retry) 994ms
+     ✓ two concurrent password changes + a readiness probe share the max:2 pool without a connection timeout 828ms
+     ✓ the mutation guard fails closed without a request context (origin guard) 440ms
+     ✓ child profiles: create/list/update with nickname bounds and the cap at 10; foreign ids are 404; delete cascades 2037ms
+stdout | tests/unit/template-id.test.ts
+[billing-clock] billing clock seam inactive (wall clock)
+
+stdout | tests/integration/account-retention.test.ts > account deletion, child deletion, and locked retention purge (#31) > user-initiated deletion runs the same locked sequence: it cancels the subscription the LOCKED mirror names
+{"timestamp":"2026-12-10T00:00:00.000Z","level":"info","event":"account.deleted","mode":"cloud","outcome":"deleted"}
+
+ ✓ tests/unit/template-id.test.ts (4 tests) 6ms
+ ✓ tests/integration/account-retention.test.ts (16 tests) 11241ms
+   ✓ account deletion, child deletion, and locked retention purge (#31) (16)
+     ✓ cloud user-initiated account deletion requires re-auth, cancels Stripe first, hard-deletes all owner rows/sessions, and kills endpoints 3449ms
+     ✓ billing-only onboarding account can delete; locked account has no login or settings exception (FR-11/OD-01) 483ms
+     ✓ two-account child deletion requires exact confirmation, cascades logs/entries, and returns 404 for cross-owner IDs (AC-04/AC-14) 425ms
+     ✓ retention purge enforces controlled-clock boundaries, Stripe cancel failure/retry, untouched accounts, idempotency, batch limit, and self-host safety 2822ms
+     ✓ one-shot CLI command runs dry-run and real-run with clean counts-only log hygiene (FR-38; AC-14/AC-16) 1766ms
+     ✓ purge: a recovery committed after selection is neither canceled from the stale snapshot nor deleted 306ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/integration/logs.test.ts > day logs and care entries (#26) > entry validation: snapshot-derived index range (D9), time shape, length bounds
+Error: Failed query: update "day_log" set "updated_at" = $1 where "day_log"."id" = $2
+params: 2026-12-05T06:17:05.959Z,18fc37ee-0df1-459d-ae3c-d24326808248
+ ❯ NodePgPreparedQuery.queryWithCache ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/src/pg-core/session.ts:73:11
+ ❯ src/server/care/entries.ts:215:5
+    213|     }
+    214|     // D10: parent timestamp moves in the same transaction.
+    215|     await tx
+       |     ^
+    216|       .update(dayLogs)
+    217|       .set({ updatedAt: new Date() })
+ ❯ NodePgSession.transaction ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/src/node-postgres/session.ts:259:19
+ ❯ tests/integration/logs.test.ts:447:16
+
+Caused by: error: deadlock detected
+ ❯ ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/pg/lib/client.js:694:17
+ ❯ ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/drizzle-orm/node-postgres/session.js:113:20
+ ❯ NodePgPreparedQuery.queryWithCache ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/drizzle-orm/pg-core/session.js:39:16
+ ❯ src/server/care/entries.ts:215:5
+ ❯ NodePgSession.transaction ../../../home/chrissim/orca/workspaces/baby-tracking-web/issue-30-cloud-checkout/node_modules/drizzle-orm/node-postgres/session.js:186:22
+ ❯ tests/integration/logs.test.ts:447:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { length: 315, severity: 'ERROR', code: '40P01', detail: 'Process 2472 waits for RowExclusiveLock on relation 25814 of database 25727; blocked by process 2484.
+Process 2484 waits for ShareLock on relation 25844 of database 25727; blocked by process 2472.', hint: 'See server log for query details.', position: '8', internalPosition: undefined, internalQuery: undefined, where: undefined, schema: undefined, table: undefined, dataType: undefined, constraint: undefined, file: 'deadlock.c', routine: 'DeadLockReport' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 37 passed (38)
+      Tests  1 failed | 420 passed (421)
+   Start at  14:17:01
+   Duration  12.89s (tests 69%, import 29%, transform 1%, worker 1%)
+
+    Isolate  38 workers spawned · ~304ms startup each (spawn + environment, per file)
+             at least ~1.35s faster with isolate: false — reuses workers across files instead of one per file
+
+vitest-exit=1

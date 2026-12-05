@@ -21,14 +21,19 @@
 // - decides same-origin from the server-configured APP_URL allowlist and
 //   answers a disallowed/missing origin with the typed 403 envelope — before
 //   the framework's own CSRF middleware (which would answer a bare
-//   `403 Forbidden` text/plain) and before a byte of the body is read. The
-//   per-handler `guardMutation()` remains as defense in depth; the framework
-//   default stays as a second layer.
+//   `403 Forbidden` text/plain) and before a byte of the body is read. Both
+//   browser headers must agree: a present `Sec-Fetch-Site` must say
+//   `same-origin`, AND the `Origin` (or `Referer` origin) must be
+//   allowlisted — the same rule as the per-handler `guardMutation()` behind
+//   it, which stays as defense in depth; the framework default stays as a
+//   third layer.
 // - bounds the body at read time: a declared Content-Length over the cap is
 //   rejected without reading; otherwise the raw stream is read under a hard
 //   cumulative cap, an overflow is rejected, and a body within the cap is
 //   handed to the framework from the bounded buffer. The cap counts bytes
 //   received, so chunked, absent or under-declared lengths cannot bypass it.
+//   A stream that fails mid-read (a client going away) is answered with the
+//   typed 422 rather than left to escape to the framework.
 // - requires the RPC document to be JSON before the framework parses it: a
 //   body must be declared `application/json` and be a well-formed JSON
 //   OBJECT document, and a GET's `payload` query parameter likewise. The
@@ -57,6 +62,7 @@ import {
 } from "../auth/origin";
 import {
   declaredContentLength,
+  type BoundedBody,
   MAX_BODY_BYTES,
   readBodyWithLimit,
   requestWithBufferedBody,
@@ -66,6 +72,7 @@ import {
   forbiddenError,
   invalidPayloadResponse,
   payloadTooLargeResponse,
+  unreadableBodyResponse,
 } from "../envelope";
 
 /** The server-function RPC mount (the framework's default base). */
@@ -142,21 +149,27 @@ export async function secureRpcRequest(input: {
   const maxBodyBytes = input.maxBodyBytes ?? MAX_BODY_BYTES;
 
   if (input.allowedOrigins.length > 0) {
-    // The SAME precedence as the framework's default CSRF check, step for
-    // step, so this boundary and the layer behind it never disagree about
-    // a request: a browser's `Sec-Fetch-Site` cannot be set from a page and,
-    // when present, decides alone (`same-origin` only — compared exactly, as
-    // the framework does; a user agent or extension that strips `Referer`
-    // still sends it). Without it, the `Origin` (or the `Referer` origin)
-    // must be in the APP_URL allowlist; missing means rejected. The one
-    // deliberate difference: the allowlist is the CONFIGURED origin, not
-    // the request's own `Host`-derived origin (ADR-002 §1 control 1).
+    // Two browser headers decide, and neither can be set from a page. A
+    // `Sec-Fetch-Site`, when present, must say `same-origin` (compared
+    // exactly, as the framework does). AND the `Origin` — or the `Referer`
+    // origin, where a user agent omits `Origin` — must be in the APP_URL
+    // allowlist; missing means rejected. So this boundary and the handler
+    // guard behind it (`originIsAllowed`, which the per-handler
+    // `guardMutation()` applies) never disagree about a request. The
+    // framework's own CSRF check is looser: it lets a same-origin
+    // `Sec-Fetch-Site` decide ALONE. A request admitted that way was then
+    // refused by the handler guard — after its body had been read (measured
+    // on the production build). Every browser sends `Origin` on a
+    // same-origin POST, so requiring it here costs no real client anything.
+    // The allowlist is the CONFIGURED origin, not the request's own
+    // `Host`-derived origin (ADR-002 §1 control 1).
     const secFetchSite = headers.get("sec-fetch-site");
-    const allowed =
-      secFetchSite !== null
-        ? secFetchSite === "same-origin"
-        : originInAllowlist(requestOrigin(headers), input.allowedOrigins);
-    if (!allowed) {
+    const siteAllowed = secFetchSite === null || secFetchSite === "same-origin";
+    const originAllowed = originInAllowlist(
+      requestOrigin(headers),
+      input.allowedOrigins,
+    );
+    if (!siteAllowed || !originAllowed) {
       return {
         kind: "reject",
         response: envelopeResponse(
@@ -184,7 +197,18 @@ export async function secureRpcRequest(input: {
     return { kind: "reject", response: payloadTooLargeResponse() };
   }
   // 2. The actual control: read the raw stream under a hard cumulative cap.
-  const read = await readBodyWithLimit(input.body, maxBodyBytes);
+  //    A stream that FAILS before the body arrives in full — a client that
+  //    goes away mid-request — is answered, not thrown: left to escape, the
+  //    rejection reaches the framework, which reports the raw `Error:
+  //    aborted` on stderr and records a 500 for a request nobody can answer
+  //    (measured on the production build: one such disconnect wrote 36
+  //    lines). The typed answer is the request's terminal status in the log.
+  let read: BoundedBody;
+  try {
+    read = await readBodyWithLimit(input.body, maxBodyBytes);
+  } catch {
+    return { kind: "reject", response: unreadableBodyResponse() };
+  }
   if (!read.ok) {
     return { kind: "reject", response: payloadTooLargeResponse() };
   }

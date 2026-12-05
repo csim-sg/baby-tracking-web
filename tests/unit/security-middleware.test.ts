@@ -135,43 +135,55 @@ describe("secureRpcRequest — same-origin at the RPC boundary", () => {
     expect(decision.kind).toBe("reject");
   });
 
-  it("gives the browser's Sec-Fetch-Site the deciding vote (framework precedence)", async () => {
-    // same-origin alone is enough — a user agent that strips Referer still sends it.
+  it("requires BOTH a same-origin `Sec-Fetch-Site` and an allowlisted origin", async () => {
+    // The browser's header cannot be set from a page, so when present it
+    // must say `same-origin` — compared exactly, as the framework does.
+    for (const value of ["SAME-ORIGIN", "Same-Origin", "cross-site", "same-site", "none", "x", ""]) {
+      expect(
+        (
+          await secureRpcRequest({
+            ...post({ "sec-fetch-site": value, origin: APP }),
+            body: null,
+          })
+        ).kind,
+        JSON.stringify(value),
+      ).toBe("reject");
+    }
+    // …and it is not enough on its own. The handler guard behind this
+    // boundary (`originIsAllowed`) always requires the allowlisted
+    // Origin/Referer; a request admitted here on the header alone was
+    // refused there, after its body had been read. The two layers agree.
+    const disagreements: Record<string, string>[] = [
+      { "sec-fetch-site": "same-origin" },
+      { "sec-fetch-site": "same-origin", origin: "https://evil.example" },
+      { "sec-fetch-site": "same-origin", referer: "https://evil.example/app" },
+    ];
+    for (const entries of disagreements) {
+      const decision = await secureRpcRequest({
+        ...post(entries),
+        body: null,
+      });
+      expect(decision.kind, JSON.stringify(entries)).toBe("reject");
+      if (decision.kind === "reject") {
+        expect(decision.response.status, JSON.stringify(entries)).toBe(403);
+      }
+    }
     expect(
       (
         await secureRpcRequest({
-          ...post({ "sec-fetch-site": "same-origin" }),
+          ...post({ "sec-fetch-site": "same-origin", origin: APP }),
           body: null,
         })
       ).kind,
     ).toBe("pass");
-    // Compared EXACTLY, as the framework's own CSRF check compares it: the
-    // header is a lowercase token by specification, and a value the
-    // framework would refuse must not slip past this boundary only to be
-    // answered by its bare `403 Forbidden` instead of the typed envelope.
-    for (const value of ["SAME-ORIGIN", "Same-Origin"]) {
-      expect(
-        (
-          await secureRpcRequest({
-            ...post({ "sec-fetch-site": value, origin: APP }),
-            body: null,
-          })
-        ).kind,
-        JSON.stringify(value),
-      ).toBe("reject");
-    }
-    // Anything else is refused even with an otherwise allowed Origin.
-    for (const value of ["cross-site", "same-site", "none", "x", ""]) {
-      expect(
-        (
-          await secureRpcRequest({
-            ...post({ "sec-fetch-site": value, origin: APP }),
-            body: null,
-          })
-        ).kind,
-        JSON.stringify(value),
-      ).toBe("reject");
-    }
+    expect(
+      (
+        await secureRpcRequest({
+          ...post({ "sec-fetch-site": "same-origin", referer: `${APP}/sign-in` }),
+          body: null,
+        })
+      ).kind,
+    ).toBe("pass");
   });
 
   it("applies to READS too (a cross-site GET cannot ride the session)", async () => {
@@ -286,6 +298,39 @@ describe("secureRpcRequest — the body bound at read time", () => {
       maxBodyBytes: 25,
     });
     expect(decision.kind).toBe("reject");
+  });
+
+  it("answers a body stream that fails mid-read, instead of throwing", async () => {
+    // A client that goes away mid-request errors the stream. Left to escape,
+    // the rejection reaches the framework, which reports it raw on stderr
+    // and records a 500 for a request nobody can answer.
+    for (const chunksBeforeFailure of [0, 1, 3]) {
+      let pulled = 0;
+      const decision = await secureRpcRequest({
+        ...post(SAME_ORIGIN),
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += 1;
+            if (pulled > chunksBeforeFailure) {
+              controller.error(new Error("aborted"));
+              return;
+            }
+            controller.enqueue(new Uint8Array(8).fill(97));
+          },
+        }),
+      });
+      expect(decision.kind, `after ${chunksBeforeFailure} chunk(s)`).toBe("reject");
+      if (decision.kind === "reject") {
+        expect(decision.response.status).toBe(422);
+        expect(await decision.response.json()).toEqual({
+          ok: false,
+          error: {
+            code: "VALIDATION",
+            message: "Request body could not be read.",
+          },
+        });
+      }
+    }
   });
 
   it("bounds PUT/PATCH as well as POST", async () => {

@@ -202,3 +202,19 @@ export function invalidPayloadResponse(): Response {
     }),
   );
 }
+
+/**
+ * The typed 422 for a request body whose stream failed before it arrived in
+ * full — a client that goes away mid-request. Answered at the RPC boundary
+ * instead of letting the stream's rejection escape to the framework, which
+ * reports it raw on stderr and as a 500. The client that receives it is
+ * usually already gone; the status is what the request is logged as.
+ */
+export function unreadableBodyResponse(): Response {
+  return envelopeResponse(
+    envelopeError({
+      code: "VALIDATION",
+      message: "Request body could not be read.",
+    }),
+  );
+}

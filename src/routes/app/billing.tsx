@@ -12,10 +12,14 @@
  * session ownership and reconcile the mirror before displaying active access.
  *
  * Policy copy follows founder decisions (OD-01/OD-02) and issue #30
- * guardrails: single SGD 5/month cloud plan, paid-period access after
- * cancellation, seven-day failed-renewal grace, locked/non-paying state with
- * no post-subscription read-only or reopen promise, case-by-case refunds, no
+ * guardrails: one cloud plan, paid-period access after cancellation,
+ * seven-day failed-renewal grace, locked/non-paying state with no
+ * post-subscription read-only or reopen promise, case-by-case refunds, no
  * trials/annual/localized plans/automatic refunds, and no GST/tax text.
+ *
+ * The price is never typed here: every amount and billing cadence is rendered
+ * from `CLOUD_PLAN_COPY`, the same contract the server verifies the Stripe
+ * Price against before creating a Checkout session (`plan-contract.ts`).
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +31,7 @@ import {
   getBillingStatusFn,
   verifyCheckoutReturnFn,
 } from "../../server/billing/fns";
+import { CLOUD_PLAN_COPY } from "../../server/billing/plan-contract";
 import { envelopeMessage } from "../-auth-ui";
 
 type BillingSearch = {
@@ -264,8 +269,9 @@ function BillingPage() {
           Billing &amp; subscription
         </h1>
         <p className="text-sm text-stone-600">
-          Cloud digital care-log plan: <strong>SGD 5 / month</strong>, billed
-          monthly through Stripe.
+          Cloud digital care-log plan:{" "}
+          <strong>{CLOUD_PLAN_COPY.perPeriod}</strong>, billed{" "}
+          {CLOUD_PLAN_COPY.cadence} through Stripe.
         </p>
       </section>
 
@@ -307,9 +313,10 @@ function BillingPage() {
           {statusKind === "not_subscribed" && (
             <>
               <p className="text-sm text-stone-700">
-                An active cloud subscription (<strong>SGD 5 / month</strong>) is
-                required to create and view digital care logs. The printable
-                24-hour sheet on the{" "}
+                An active cloud subscription (
+                <strong>{CLOUD_PLAN_COPY.perPeriod}</strong>) is required to
+                create and view digital care logs. The printable 24-hour sheet
+                on the{" "}
                 <a
                   href="/"
                   className="font-medium text-control-green underline-offset-2 hover:underline"
@@ -327,7 +334,7 @@ function BillingPage() {
                 >
                   {pendingAction === "checkout"
                     ? "Opening Stripe Checkout…"
-                    : "Subscribe — SGD 5/month"}
+                    : `Subscribe — ${CLOUD_PLAN_COPY.perPeriodCompact}`}
                 </button>
               </div>
               <p className="text-xs text-stone-500">
@@ -342,7 +349,7 @@ function BillingPage() {
               <p className="text-sm text-stone-700">
                 Your previous checkout did not finish activating a subscription.
                 Start a new Stripe Checkout session below for{" "}
-                <strong>SGD 5 / month</strong>.
+                <strong>{CLOUD_PLAN_COPY.perPeriod}</strong>.
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -353,7 +360,7 @@ function BillingPage() {
                 >
                   {pendingAction === "checkout"
                     ? "Opening Stripe Checkout…"
-                    : "Subscribe — SGD 5/month"}
+                    : `Subscribe — ${CLOUD_PLAN_COPY.perPeriodCompact}`}
                 </button>
               </div>
               <p className="text-xs text-stone-500">
@@ -367,7 +374,7 @@ function BillingPage() {
             <>
               <p className="text-sm text-stone-700">
                 Your cloud subscription is active at{" "}
-                <strong>SGD 5 / month</strong>.
+                <strong>{CLOUD_PLAN_COPY.perPeriod}</strong>.
                 {periodEndLabel
                   ? ` Your current paid period ends on ${periodEndLabel} (UTC).`
                   : ""}
@@ -470,9 +477,10 @@ function BillingPage() {
           <div>
             <dt className="font-semibold text-stone-900">Plan and payment</dt>
             <dd className="mt-0.5 text-stone-600">
-              One monthly cloud plan at SGD 5/month, billed monthly through
-              Stripe. Card details are entered only on Stripe-hosted Checkout
-              and Billing Portal pages.
+              One {CLOUD_PLAN_COPY.cadence} cloud plan at{" "}
+              {CLOUD_PLAN_COPY.perPeriodCompact}, billed{" "}
+              {CLOUD_PLAN_COPY.cadence} through Stripe. Card details are entered
+              only on Stripe-hosted Checkout and Billing Portal pages.
             </dd>
           </div>
           <div>
@@ -492,9 +500,9 @@ function BillingPage() {
               Failed renewal payments (7-day grace)
             </dt>
             <dd className="mt-0.5 text-stone-600">
-              If a monthly renewal payment fails, full access continues for 7
-              days from the first failed renewal payment while you update your
-              payment method in the Stripe Billing Portal.
+              If a {CLOUD_PLAN_COPY.cadence} renewal payment fails, full access
+              continues for 7 days from the first failed renewal payment while
+              you update your payment method in the Stripe Billing Portal.
             </dd>
           </div>
           <div>

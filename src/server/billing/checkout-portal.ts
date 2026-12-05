@@ -12,9 +12,18 @@
  * - Server-controlled pricing & offer (FR-28/FR-34): `billing.checkout`
  *   accepts NO client parameters — any client-supplied price, amount,
  *   currency, customer, quantity, trial, or unknown key is rejected with
- *   VALIDATION. Price comes exclusively from server `STRIPE_PRICE_ID` (the
- *   single SGD 5/month cloud plan); automatic_tax, allow_promotion_codes,
- *   adaptive_pricing, and trials are all disabled/absent.
+ *   VALIDATION. Price comes exclusively from server `STRIPE_PRICE_ID` (which
+ *   `rejectUnlessPlanPrice` verifies against the plan contract);
+ *   automatic_tax, allow_promotion_codes, adaptive_pricing, and trials are
+ *   all disabled/absent.
+ * - Verified plan terms (FR-28/FR-34): before anything else toward a
+ *   Checkout session, the configured Price is retrieved from Stripe and must
+ *   match the shared plan contract (`plan-contract.ts`: active, SGD 500,
+ *   recurring monthly with interval_count 1, no quantity transform). A wrong,
+ *   missing, malformed, or unreachable Price refuses Checkout with
+ *   DEPENDENCY_UNAVAILABLE before any user-state lookup, so no session is
+ *   created and no access can follow. `/app/billing` renders its price from
+ *   the same contract.
  * - User binding & ownership verification (FR-28/AC-11): Checkout sessions
  *   carry `client_reference_id`, `metadata.userId`, and
  *   `subscription_data.metadata.userId` set to the authenticated owner. The
@@ -60,6 +69,7 @@ import {
 } from "./access-mapping";
 import { billingNow } from "./billing-clock";
 import { resolveAccess } from "./entitlement";
+import { CLOUD_PLAN_PRICE } from "./plan-contract";
 import { reconcileSubscription } from "./reconcile";
 import { getStripeClient } from "./stripe-client";
 import {
@@ -158,6 +168,8 @@ export type BillingStripeGateway = {
   ): Promise<{ id: string; url: string | null }>;
   /** Returns null specifically when Stripe reports the session does not exist (404). */
   retrieveCheckoutSession(sessionId: string): Promise<unknown | null>;
+  /** Returns null specifically when Stripe reports the Price does not exist (404). */
+  retrievePrice(priceId: string): Promise<unknown | null>;
   retrieveSubscription(subscriptionId: string): Promise<unknown>;
   createPortalSession(params: {
     customer: string;
@@ -331,8 +343,88 @@ export function verifyCheckoutSessionOwnership(
 }
 
 /**
+ * Why a Stripe Price is not the plan. A fixed reason name only — safe to log
+ * because it is neither a value nor a Stripe identifier (FR-38).
+ */
+export type PlanPriceProblem =
+  /** Not a Price object for the requested ID, or a required part is absent. */
+  | "malformed"
+  /** Stripe reports no such Price. */
+  | "missing"
+  /** Archived: cannot be used for a new subscription. */
+  | "inactive"
+  /** A one-time Price, not a subscription. */
+  | "not_recurring"
+  | "currency"
+  | "unit_amount"
+  | "interval"
+  | "interval_count"
+  /** Would change what quantity 1 is billed for. */
+  | "quantity_transform";
+
+export type PlanPriceCheck =
+  { ok: true } | { ok: false; problem: PlanPriceProblem };
+
+/**
+ * Checks a retrieved Stripe Price object against the plan contract
+ * (FR-28/FR-34). Every term must be present and equal to `CLOUD_PLAN_PRICE`;
+ * a term that is absent or has the wrong type fails the check it belongs to,
+ * so anything unexpected is refused. `expectedId` binds the result to the
+ * Price that was asked for. Pure — the caller does the Stripe retrieval.
+ */
+export function checkPlanPrice(
+  raw: unknown,
+  expectedId: string,
+): PlanPriceCheck {
+  if (raw === null) {
+    return { ok: false, problem: "missing" };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, problem: "malformed" };
+  }
+  const price = raw as Record<string, unknown>;
+  if (price.id !== expectedId) {
+    return { ok: false, problem: "malformed" };
+  }
+  if (price.active !== true) {
+    return { ok: false, problem: "inactive" };
+  }
+  if (price.type !== "recurring") {
+    return { ok: false, problem: "not_recurring" };
+  }
+  const recurring = price.recurring;
+  if (
+    typeof recurring !== "object" ||
+    recurring === null ||
+    Array.isArray(recurring)
+  ) {
+    return { ok: false, problem: "malformed" };
+  }
+  const terms = recurring as Record<string, unknown>;
+  if (price.currency !== CLOUD_PLAN_PRICE.currency) {
+    return { ok: false, problem: "currency" };
+  }
+  if (price.unit_amount !== CLOUD_PLAN_PRICE.unitAmount) {
+    return { ok: false, problem: "unit_amount" };
+  }
+  if (terms.interval !== CLOUD_PLAN_PRICE.interval) {
+    return { ok: false, problem: "interval" };
+  }
+  if (terms.interval_count !== CLOUD_PLAN_PRICE.intervalCount) {
+    return { ok: false, problem: "interval_count" };
+  }
+  if (
+    price.transform_quantity !== undefined &&
+    price.transform_quantity !== null
+  ) {
+    return { ok: false, problem: "quantity_transform" };
+  }
+  return { ok: true };
+}
+
+/**
  * Builds the exact server-controlled Stripe Checkout Session parameters
- * (FR-28/FR-34): single server-configured SGD 5 monthly price, subscription
+ * (FR-28/FR-34): the single server-configured plan-contract price, subscription
  * mode, user binding in both `client_reference_id` and `metadata.userId` (and
  * on `subscription_data.metadata`), no trials, no automatic tax, no promotion
  * codes, no adaptive/localized pricing, and APP_URL-anchored return paths.
@@ -525,6 +617,16 @@ function defaultStripeGateway(): BillingStripeGateway {
         throw err;
       }
     },
+    async retrievePrice(priceId) {
+      try {
+        return await getStripeClient().prices.retrieve(priceId);
+      } catch (err) {
+        if (isStripeNotFoundError(err)) {
+          return null;
+        }
+        throw err;
+      }
+    },
     async retrieveSubscription(subscriptionId) {
       return getStripeClient().subscriptions.retrieve(subscriptionId);
     },
@@ -636,14 +738,62 @@ export async function getBillingStatusForUser(
 }
 
 /**
+ * Operator-visible trace of a refused plan Price, shaped like the
+ * `account.deleted` event: the problem name only — never a value, a user, or
+ * a Stripe identifier (FR-38).
+ */
+function logRejectedPlanPrice(problem: PlanPriceProblem): void {
+  console.error(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "error",
+      event: "billing.plan_rejected",
+      problem,
+    }),
+  );
+}
+
+/**
+ * FR-28/FR-34 plan gate: retrieves the configured Price from Stripe and
+ * returns an error envelope unless it IS the advertised plan. Callers MUST
+ * NOT create a Checkout session when an envelope is returned. A Price that
+ * does not exist, does not match `CLOUD_PLAN_PRICE`, or cannot be retrieved
+ * is refused; only a Price that passes `checkPlanPrice` returns null.
+ *
+ * The retrieval is deliberately not cached: every Checkout attempt is judged
+ * against the Price as Stripe holds it at that moment.
+ */
+export async function rejectUnlessPlanPrice(
+  gateway: BillingStripeGateway,
+  priceId: string,
+): Promise<Envelope<never> | null> {
+  let rawPrice: unknown;
+  try {
+    rawPrice = await gateway.retrievePrice(priceId);
+  } catch {
+    return unavailableError(
+      "Checkout is temporarily unavailable. Try again in a moment.",
+    );
+  }
+  const check = checkPlanPrice(rawPrice, priceId);
+  if (!check.ok) {
+    logRejectedPlanPrice(check.problem);
+    return unavailableError("Billing is not configured right now.");
+  }
+  return null;
+}
+
+/**
  * `billing.checkout` (cloud only; FR-28/FR-32/FR-34):
  * - Rejects any client-supplied parameters (forged price/amount/currency/customer).
+ * - Refuses unless the configured Stripe Price matches the plan contract
+ *   (`rejectUnlessPlanPrice`), before any user-state lookup.
  * - Rejects locked accounts (FORBIDDEN; no reactivation path).
  * - Rejects active/trialing/past_due accounts with CONFLICT and a hosted
  *   Billing Portal URL (`fields.action = "portal"`, `fields.portalUrl`) so
  *   the UI redirects duplicate-active attempts straight to the Portal.
  * - Creates a Stripe-hosted subscription Checkout session for the single
- *   server-configured SGD 5 monthly price bound to the authenticated owner.
+ *   plan-contract price bound to the authenticated owner.
  */
 export async function createCheckoutSessionForUser(
   user: BillingUser,
@@ -671,6 +821,15 @@ export async function createCheckoutSessionForUser(
 
   const now = opts.now ?? billingNow();
   const gateway = opts.gateway ?? defaultStripeGateway();
+
+  // FR-28/FR-34: refuse everything unless the configured Price IS the plan
+  // the page advertises. This precedes every user-state lookup, so a wrong,
+  // missing, malformed, or unreachable Price creates no Checkout session and
+  // nothing below can grant access.
+  const planRejection = await rejectUnlessPlanPrice(gateway, priceId);
+  if (planRejection) {
+    return planRejection;
+  }
 
   // Evaluate live access (reconciles stale/past_due mirrors first).
   let accessKind = await resolveAccess(user.id, now);

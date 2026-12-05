@@ -169,10 +169,41 @@ async function signUpAndVerify(page, email, password) {
   }
 }
 
+// The Stripe Price the server must verify before it creates a Checkout
+// session (FR-28/FR-34). Deliberately spelled out here rather than imported:
+// it is an independent statement of the plan contract in
+// src/server/billing/plan-contract.ts — active, SGD 500, recurring monthly,
+// interval_count 1.
+const PLAN_PRICE_PATH = `/v1/prices/${EXPECTED_PRICE_ID}`;
+
+function planPrice(overrides = {}) {
+  return {
+    id: EXPECTED_PRICE_ID,
+    object: "price",
+    active: true,
+    billing_scheme: "per_unit",
+    currency: "sgd",
+    product: "prod_e2e_cloud_plan",
+    recurring: {
+      interval: "month",
+      interval_count: 1,
+      usage_type: "licensed",
+      trial_period_days: null,
+    },
+    tiers_mode: null,
+    transform_quantity: null,
+    type: "recurring",
+    unit_amount: 500,
+    unit_amount_decimal: "500",
+    ...overrides,
+  };
+}
+
 function startMockStripe(port, runId) {
   const base = `http://127.0.0.1:${port}`;
   const state = {
     requests: [],
+    prices: new Map([[EXPECTED_PRICE_ID, planPrice()]]),
     checkoutSessions: new Map(),
     subscriptions: new Map(),
     portalConfigs: [],
@@ -268,6 +299,17 @@ function startMockStripe(port, runId) {
     const coGet = url.pathname.match(/^\/v1\/checkout\/sessions\/(.+)$/);
     if (req.method === "GET" && coGet) {
       const found = state.checkoutSessions.get(decodeURIComponent(coGet[1]));
+      if (!found) {
+        return json(404, {
+          error: { code: "resource_missing", message: "Not found" },
+        });
+      }
+      return json(200, found);
+    }
+
+    const priceGet = url.pathname.match(/^\/v1\/prices\/(.+)$/);
+    if (req.method === "GET" && priceGet) {
+      const found = state.prices.get(decodeURIComponent(priceGet[1]));
       if (!found) {
         return json(404, {
           error: { code: "resource_missing", message: "Not found" },
@@ -454,6 +496,63 @@ async function runCloudPhase() {
       );
       await saveShot(page, "01-billing-not-subscribed.png");
 
+      // FR-28/FR-34: the server must verify the configured Price IS the plan
+      // the page advertises before it creates a Checkout session. Serve
+      // Prices that are not the plan and prove Subscribe is refused each
+      // time: generic notice, no redirect, no Checkout session requested.
+      const checkoutSessionPosts = () =>
+        mock.state.requests.filter(
+          (r) => r.method === "POST" && r.path === "/v1/checkout/sessions",
+        ).length;
+      const priceLookups = () =>
+        mock.state.requests.filter((r) => r.path === PLAN_PRICE_PATH).length;
+      for (const [label, notThePlan] of [
+        [
+          "USD 1 monthly",
+          planPrice({ currency: "usd", unit_amount: 100, unit_amount_decimal: "100" }),
+        ],
+        [
+          "SGD 50 billed yearly",
+          planPrice({
+            unit_amount: 5000,
+            unit_amount_decimal: "5000",
+            recurring: { interval: "year", interval_count: 1 },
+          }),
+        ],
+      ]) {
+        mock.state.prices.set(EXPECTED_PRICE_ID, notThePlan);
+        // Reload first so the notice can only come from this attempt.
+        await page.goto(`${browserUrl}/app/billing`, { waitUntil: "load" });
+        const lookupsBefore = priceLookups();
+        const sessionPostsBefore = checkoutSessionPosts();
+        await page.click('button:has-text("Subscribe — SGD 5/month")');
+        await page.waitForFunction(
+          () =>
+            (document.querySelector("main")?.textContent ?? "").includes(
+              "Billing is not configured right now.",
+            ),
+          undefined,
+          { timeout: 15000 },
+        );
+        check(
+          `Subscribe is refused while the configured Price is ${label}: Price looked up, no Checkout session, no redirect`,
+          page.url().startsWith(`${browserUrl}/app/billing`) &&
+            checkoutSessionPosts() === sessionPostsBefore &&
+            priceLookups() === lookupsBefore + 1,
+          `${page.url()} lookups=${priceLookups() - lookupsBefore} sessionPosts=${checkoutSessionPosts() - sessionPostsBefore}`,
+        );
+      }
+      // Restore the plan Price; the page keeps advertising SGD 5 / month.
+      mock.state.prices.set(EXPECTED_PRICE_ID, planPrice());
+      await page.goto(`${browserUrl}/app/billing`, { waitUntil: "load" });
+      const restoredText = (await page.textContent("main")) ?? "";
+      check(
+        "after the plan Price is restored the page still advertises SGD 5 / month and offers Subscribe",
+        restoredText.includes("SGD 5 / month") &&
+          !restoredText.includes("Billing is not configured right now."),
+        restoredText.slice(0, 300),
+      );
+
       // Capture the Checkout server-function RPC endpoint while clicking Subscribe.
       await page.evaluate(() => {
         window.__checkoutRpcs = [];
@@ -495,6 +594,16 @@ async function runCloudPhase() {
             coReq.params.get("metadata[userId]") &&
           !coReq.params.has("subscription_data[trial_period_days]"),
         coReq ? coReq.params.toString() : "missing",
+      );
+      // The plan Price was retrieved from Stripe immediately before the
+      // Checkout session was requested.
+      const wirePaths = mock.state.requests.map((r) => `${r.method} ${r.path}`);
+      const firstSessionPost = wirePaths.indexOf("POST /v1/checkout/sessions");
+      check(
+        "plan Price was retrieved from Stripe immediately before the Checkout session was requested",
+        firstSessionPost > 0 &&
+          wirePaths[firstSessionPost - 1] === `GET ${PLAN_PRICE_PATH}`,
+        wirePaths.join(" | "),
       );
 
       // Complete hosted Checkout → returns to /app/billing?checkout=success&session_id=...

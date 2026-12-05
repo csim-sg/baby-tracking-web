@@ -1,6 +1,7 @@
 // Integration tests for cloud Checkout, Billing Portal, return verification,
-// duplicate-active Portal routing, and self-host 404 isolation (issue #30;
-// AC-09, AC-10, AC-11, AC-12; FR-06, FR-26, FR-28, FR-29, FR-31, FR-32, FR-34).
+// duplicate-active Portal routing, the fail-closed plan Price gate, and
+// self-host 404 isolation (issue #30; AC-09, AC-10, AC-11, AC-12; FR-06,
+// FR-26, FR-28, FR-29, FR-31, FR-32, FR-34).
 //
 // Skipped unless TEST_DATABASE_URL points at a disposable PostgreSQL 16 with
 // the migrated schema. Exercises the REAL `stripe@23.2.0` SDK over local HTTP
@@ -10,13 +11,41 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CLOUD_PLAN_PRICE } from "../../src/server/billing/plan-contract";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const describeDb = TEST_DATABASE_URL ? describe : describe.skip;
 
 const SERVER_PRICE_ID = "price_test_monthly_sgd5";
 const APP_ORIGIN = "https://127.0.0.1:4173";
+
+/** A Stripe Price object exactly matching the plan contract. */
+function planPrice(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: SERVER_PRICE_ID,
+    object: "price",
+    active: true,
+    billing_scheme: "per_unit",
+    currency: CLOUD_PLAN_PRICE.currency,
+    product: "prod_test_cloud_plan",
+    recurring: {
+      interval: CLOUD_PLAN_PRICE.interval,
+      interval_count: CLOUD_PLAN_PRICE.intervalCount,
+      usage_type: "licensed",
+      trial_period_days: null,
+    },
+    tiers_mode: null,
+    transform_quantity: null,
+    type: "recurring",
+    unit_amount: CLOUD_PLAN_PRICE.unitAmount,
+    unit_amount_decimal: String(CLOUD_PLAN_PRICE.unitAmount),
+    ...overrides,
+  };
+}
 
 type RecordedRequest = {
   method: string;
@@ -27,12 +56,14 @@ type RecordedRequest = {
 
 type MockStripeState = {
   requests: RecordedRequest[];
+  prices: Map<string, Record<string, unknown>>;
   checkoutSessions: Map<string, Record<string, unknown>>;
   subscriptions: Map<string, Record<string, unknown>>;
   portalConfigs: Array<Record<string, unknown>>;
   nextSessionSeq: number;
   nextPortalSeq: number;
   nextConfigSeq: number;
+  failNextPriceRetrieve: boolean;
   failNextCheckoutCreate: boolean;
   failNextPortalCreate: boolean;
   failNextRetrieve: boolean;
@@ -41,12 +72,14 @@ type MockStripeState = {
 function createMockStripeState(): MockStripeState {
   return {
     requests: [],
+    prices: new Map([[SERVER_PRICE_ID, planPrice()]]),
     checkoutSessions: new Map(),
     subscriptions: new Map(),
     portalConfigs: [],
     nextSessionSeq: 1,
     nextPortalSeq: 1,
     nextConfigSeq: 1,
+    failNextPriceRetrieve: false,
     failNextCheckoutCreate: false,
     failNextPortalCreate: false,
     failNextRetrieve: false,
@@ -137,6 +170,27 @@ function startMockStripeServer(state: MockStripeState): Promise<{
               type: "invalid_request_error",
               code: "resource_missing",
               message: `No such checkout.session: '${id}'`,
+            },
+          });
+        }
+        return json(200, found);
+      }
+
+      // GET /v1/prices/:id
+      const priceMatch = url.pathname.match(/^\/v1\/prices\/(.+)$/);
+      if (method === "GET" && priceMatch) {
+        if (state.failNextPriceRetrieve) {
+          state.failNextPriceRetrieve = false;
+          return json(503, { error: { message: "Stripe unavailable" } });
+        }
+        const id = decodeURIComponent(priceMatch[1] as string);
+        const found = state.prices.get(id);
+        if (!found) {
+          return json(404, {
+            error: {
+              type: "invalid_request_error",
+              code: "resource_missing",
+              message: `No such price: '${id}'`,
             },
           });
         }
@@ -345,6 +399,9 @@ describeDb(
 
     beforeEach(() => {
       mockState.requests.length = 0;
+      mockState.prices.clear();
+      mockState.prices.set(SERVER_PRICE_ID, planPrice());
+      mockState.failNextPriceRetrieve = false;
       process.env.DEPLOYMENT_MODE = "cloud";
       process.env.CLOUD_APP_ENABLED = "true";
       process.env.STRIPE_PRICE_ID = SERVER_PRICE_ID;
@@ -394,9 +451,14 @@ describeDb(
         new RegExp(`^${mockBaseUrl}/hosted/checkout/cs_test_mock_`),
       );
 
-      // Inspect actual wire form body sent by the real Stripe SDK.
-      expect(mockState.requests).toHaveLength(1);
-      const wire = mockState.requests[0]!;
+      // Inspect actual wire traffic sent by the real Stripe SDK: the plan
+      // Price is retrieved and verified FIRST, and only then is a Checkout
+      // session requested (FR-28/FR-34).
+      expect(mockState.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+        `GET /v1/prices/${SERVER_PRICE_ID}`,
+        "POST /v1/checkout/sessions",
+      ]);
+      const wire = mockState.requests[1]!;
       expect(wire.method).toBe("POST");
       expect(wire.path).toBe("/v1/checkout/sessions");
       expect(wire.params.get("mode")).toBe("subscription");
@@ -494,6 +556,158 @@ describeDb(
         sessionId,
       });
       expect(retryVerify.ok).toBe(true);
+    });
+
+    it("refuses Checkout while the configured Price is not the advertised plan: no session, no access (FR-28/FR-34)", async () => {
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = await insertUser("plan-gate");
+      const notConfigured = {
+        ok: false,
+        error: {
+          code: "DEPENDENCY_UNAVAILABLE",
+          message: "Billing is not configured right now.",
+        },
+      };
+      const traffic = () =>
+        mockState.requests.map((r) => `${r.method} ${r.path}`);
+      const sessionsBefore = mockState.checkoutSessions.size;
+      const subscriptionsBefore = mockState.subscriptions.size;
+
+      const nonPlanPrices: Array<[string, string, Record<string, unknown>]> = [
+        [
+          "currency",
+          "USD 1 monthly",
+          planPrice({ currency: "usd", unit_amount: 100 }),
+        ],
+        ["unit_amount", "SGD 50 monthly", planPrice({ unit_amount: 5000 })],
+        [
+          "interval",
+          "SGD 5 yearly",
+          planPrice({ recurring: { interval: "year", interval_count: 1 } }),
+        ],
+        [
+          "interval_count",
+          "SGD 5 every 3 months",
+          planPrice({ recurring: { interval: "month", interval_count: 3 } }),
+        ],
+        [
+          "not_recurring",
+          "a one-time SGD 5 price",
+          planPrice({ type: "one_time", recurring: null }),
+        ],
+        ["inactive", "an archived price", planPrice({ active: false })],
+        [
+          "malformed",
+          "a different Price than the one requested",
+          planPrice({ id: "price_some_other_plan" }),
+        ],
+        [
+          "unit_amount",
+          "a Price with no amount",
+          planPrice({ unit_amount: null, unit_amount_decimal: null }),
+        ],
+      ];
+
+      // Every mismatch through the real Stripe SDK: the only Stripe traffic
+      // is the Price lookup — no Checkout session is ever requested.
+      for (const [problem, label, price] of nonPlanPrices) {
+        mockState.requests.length = 0;
+        mockState.prices.set(SERVER_PRICE_ID, price);
+
+        const refused = await createCheckoutSessionForUser(user, {});
+
+        expect(refused, label).toEqual(notConfigured);
+        expect(traffic(), label).toEqual([
+          `GET /v1/prices/${SERVER_PRICE_ID}`,
+        ]);
+        const logged = errorLog.mock.calls.at(-1)?.[0];
+        expect(JSON.parse(String(logged)), label).toMatchObject({
+          event: "billing.plan_rejected",
+          problem,
+        });
+      }
+
+      // The configured Price does not exist at Stripe.
+      mockState.requests.length = 0;
+      mockState.prices.delete(SERVER_PRICE_ID);
+      const absent = await createCheckoutSessionForUser(user, {});
+      expect(absent).toEqual(notConfigured);
+      expect(traffic()).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
+
+      // Stripe cannot answer: refused, with the retry message.
+      mockState.requests.length = 0;
+      mockState.prices.set(SERVER_PRICE_ID, planPrice());
+      mockState.failNextPriceRetrieve = true;
+      const unreachable = await createCheckoutSessionForUser(user, {});
+      expect(unreachable).toEqual({
+        ok: false,
+        error: {
+          code: "DEPENDENCY_UNAVAILABLE",
+          message: "Checkout is temporarily unavailable. Try again in a moment.",
+        },
+      });
+      expect(traffic()).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
+
+      // The same holds for an account whose Checkout attempt would normally
+      // be routed to the Billing Portal: the plan gate runs first.
+      const activeUser = await insertUser("plan-gate-active");
+      await insertMirror({
+        userId: activeUser.id,
+        customerId: `cus_plan_gate_${randomUUID().slice(0, 8)}`,
+        subscriptionId: `sub_plan_gate_${randomUUID().slice(0, 8)}`,
+        status: "active",
+      });
+      mockState.requests.length = 0;
+      mockState.prices.set(SERVER_PRICE_ID, planPrice({ currency: "usd" }));
+      const activeRefused = await createCheckoutSessionForUser(activeUser, {});
+      expect(activeRefused).toEqual(notConfigured);
+      expect(traffic()).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
+
+      // Nothing above created a Checkout session, a subscription, a mirror
+      // row, or any access.
+      expect(mockState.checkoutSessions.size).toBe(sessionsBefore);
+      expect(mockState.subscriptions.size).toBe(subscriptionsBefore);
+      expect(
+        (
+          await pool.query(`SELECT 1 FROM "subscription" WHERE "user_id" = $1`, [
+            user.id,
+          ])
+        ).rowCount,
+      ).toBe(0);
+      const status = await getBillingStatusForUser(user);
+      expect(status.ok).toBe(true);
+      if (status.ok) {
+        expect(status.data.accessKind).toBe("billing_only");
+        expect(status.data.checkoutAvailable).toBe(true);
+      }
+      const care = await requireCareAccess(user.id);
+      expect(care?.ok).toBe(false);
+      if (care && !care.ok) {
+        expect(care.error.code).toBe("PAYMENT_REQUIRED");
+      }
+
+      // Each refusal was recorded by problem name only (FR-38).
+      const loggedLines = errorLog.mock.calls.map((call) => String(call[0]));
+      errorLog.mockRestore();
+      expect(loggedLines.map((line) => JSON.parse(line).problem)).toEqual([
+        ...nonPlanPrices.map(([problem]) => problem),
+        "missing",
+        "currency",
+      ]);
+      for (const line of loggedLines) {
+        expect(line).not.toContain(SERVER_PRICE_ID);
+        expect(line).not.toContain("usd");
+      }
+
+      // Once the Price matches the plan contract again, Checkout is offered.
+      mockState.requests.length = 0;
+      mockState.prices.set(SERVER_PRICE_ID, planPrice());
+      const created = await createCheckoutSessionForUser(user, {});
+      expect(created.ok).toBe(true);
+      expect(traffic()).toEqual([
+        `GET /v1/prices/${SERVER_PRICE_ID}`,
+        "POST /v1/checkout/sessions",
+      ]);
     });
 
     it("enforces period-end Portal configuration, allowlisted return paths, and duplicate-active routing to Portal (AC-09/AC-11; FR-29/FR-32)", async () => {
@@ -626,6 +840,12 @@ describeDb(
           (r) => r.method === "POST" && r.path === "/v1/checkout/sessions",
         ),
       ).toHaveLength(0);
+      // Each attempt still verified the plan Price first (read-only).
+      expect(
+        mockState.requests.filter(
+          (r) => r.path === `/v1/prices/${SERVER_PRICE_ID}`,
+        ),
+      ).toHaveLength(3);
     });
 
     it("denies locked/non-paying accounts, unverified cloud emails, and non-subscribed Portal attempts; self-host returns NOT_FOUND without touching Stripe (FR-06/FR-26/FR-33)", async () => {
@@ -693,7 +913,13 @@ describeDb(
         if (!res.ok) expect(res.error.code).toBe("NOT_FOUND");
       }
 
-      expect(mockState.requests).toHaveLength(0);
+      // The only Stripe traffic in this whole block is the read-only plan
+      // Price lookup for the locked account's Checkout attempt: the plan gate
+      // runs before the account-state checks. Nothing was created, opened,
+      // or reconciled for any of these accounts.
+      expect(
+        mockState.requests.map((r) => `${r.method} ${r.path}`),
+      ).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
     });
   },
 );

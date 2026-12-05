@@ -4,16 +4,18 @@
 // external Stripe calls.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALLOWED_BILLING_RETURN_PATHS,
   buildCheckoutSessionParams,
+  checkPlanPrice,
   createCheckoutSessionForUser,
   createPortalSessionForUser,
   getBillingStatusForUser,
   isAllowedStripeHostedUrl,
   PORTAL_CONFIGURATION_PARAMS,
+  rejectUnlessPlanPrice,
   toBillingStatusView,
   validateBillingReturnPath,
   validateCheckoutInput,
@@ -21,14 +23,101 @@ import {
   validateVerifyCheckoutInput,
   verifyCheckoutReturnForUser,
   verifyCheckoutSessionOwnership,
+  type BillingStripeGateway,
+  type PlanPriceProblem,
 } from "../../src/server/billing/checkout-portal";
 import { FAILED_RENEWAL_GRACE_MS } from "../../src/server/billing/access-mapping";
+import { CLOUD_PLAN_PRICE } from "../../src/server/billing/plan-contract";
 import { gateResponseFor } from "../../src/server/digital-gate";
 import { computeReadiness } from "../../src/server/readiness";
 import { parseRuntimeConfig } from "../../src/server/runtime-config";
 import type { SubscriptionMirrorRow } from "../../src/server/billing/subscription-service";
 
 const savedEnv = { ...process.env };
+
+const PLAN_PRICE_ID = "price_test_monthly_sgd5";
+
+/** A Stripe Price object exactly matching the plan contract. */
+function matchingPrice(): Record<string, unknown> {
+  return {
+    id: PLAN_PRICE_ID,
+    object: "price",
+    active: true,
+    billing_scheme: "per_unit",
+    currency: CLOUD_PLAN_PRICE.currency,
+    product: "prod_test_cloud",
+    recurring: {
+      interval: CLOUD_PLAN_PRICE.interval,
+      interval_count: CLOUD_PLAN_PRICE.intervalCount,
+      usage_type: "licensed",
+      trial_period_days: null,
+    },
+    tiers_mode: null,
+    transform_quantity: null,
+    type: "recurring",
+    unit_amount: CLOUD_PLAN_PRICE.unitAmount,
+    unit_amount_decimal: String(CLOUD_PLAN_PRICE.unitAmount),
+  };
+}
+
+/** Every way the configured Price can fail the contract, with its reason. */
+const NON_PLAN_PRICES: ReadonlyArray<[PlanPriceProblem, string, unknown]> = [
+  ["missing", "reported absent by Stripe", null],
+  ["malformed", "not an object", undefined],
+  ["malformed", "a bare string", PLAN_PRICE_ID],
+  ["malformed", "an array", []],
+  [
+    "malformed",
+    "a different Price than the one requested",
+    { ...matchingPrice(), id: "price_some_other_plan" },
+  ],
+  ["malformed", "a Price without an id", { ...matchingPrice(), id: undefined }],
+  ["malformed", "no recurring terms", { ...matchingPrice(), recurring: null }],
+  ["inactive", "archived", { ...matchingPrice(), active: false }],
+  ["inactive", "no active flag", { ...matchingPrice(), active: undefined }],
+  [
+    "not_recurring",
+    "one-time",
+    { ...matchingPrice(), type: "one_time", recurring: null },
+  ],
+  ["currency", "USD", { ...matchingPrice(), currency: "usd" }],
+  ["currency", "no currency", { ...matchingPrice(), currency: undefined }],
+  ["unit_amount", "SGD 1", { ...matchingPrice(), unit_amount: 100 }],
+  ["unit_amount", "SGD 50", { ...matchingPrice(), unit_amount: 5000 }],
+  [
+    "unit_amount",
+    "amount given as a string",
+    { ...matchingPrice(), unit_amount: "500" },
+  ],
+  [
+    "unit_amount",
+    "no amount (a tiered Price)",
+    { ...matchingPrice(), unit_amount: null },
+  ],
+  [
+    "interval",
+    "yearly",
+    { ...matchingPrice(), recurring: { interval: "year", interval_count: 1 } },
+  ],
+  [
+    "interval",
+    "weekly",
+    { ...matchingPrice(), recurring: { interval: "week", interval_count: 1 } },
+  ],
+  [
+    "interval_count",
+    "every 3 months",
+    { ...matchingPrice(), recurring: { interval: "month", interval_count: 3 } },
+  ],
+  [
+    "quantity_transform",
+    "a quantity transform",
+    {
+      ...matchingPrice(),
+      transform_quantity: { divide_by: 1000, round: "down" },
+    },
+  ],
+];
 
 afterEach(() => {
   for (const key of Object.keys(process.env)) {
@@ -271,6 +360,160 @@ describe("buildCheckoutSessionParams & PORTAL_CONFIGURATION_PARAMS (FR-28/FR-29/
   });
 });
 
+describe("checkPlanPrice — the configured Price must BE the advertised plan (FR-28/FR-34)", () => {
+  it("accepts a Price that matches the plan contract on every term", () => {
+    expect(checkPlanPrice(matchingPrice(), PLAN_PRICE_ID)).toEqual({
+      ok: true,
+    });
+  });
+
+  it.each(NON_PLAN_PRICES)(
+    "refuses a Price that is %s (%s)",
+    (problem, _label, price) => {
+      expect(checkPlanPrice(price, PLAN_PRICE_ID)).toEqual({
+        ok: false,
+        problem,
+      });
+    },
+  );
+});
+
+describe("billing.checkout plan gate — fail closed before any Checkout session (FR-28/FR-34; AC-11)", () => {
+  const planUser = {
+    id: "plan-gate-user",
+    email: "parent@example.com",
+    emailVerified: true,
+  };
+  const notConfigured = {
+    ok: false,
+    error: {
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "Billing is not configured right now.",
+    },
+  };
+
+  /** A Stripe gateway serving `price` (or throwing `retrievalError`). */
+  function gatewayServing(price: unknown, retrievalError?: Error) {
+    const createCheckoutSession = vi.fn(async () => ({
+      id: "cs_test_must_not_be_created",
+      url: "https://checkout.stripe.com/c/pay/cs_test_must_not_be_created",
+    }));
+    const retrievePrice = vi.fn(async (): Promise<unknown | null> => {
+      if (retrievalError) {
+        throw retrievalError;
+      }
+      return price;
+    });
+    const gateway: BillingStripeGateway = {
+      createCheckoutSession,
+      retrieveCheckoutSession: async () => null,
+      retrievePrice,
+      retrieveSubscription: async () => ({}),
+      createPortalSession: async () => ({ url: null }),
+    };
+    return { gateway, createCheckoutSession, retrievePrice };
+  }
+
+  beforeEach(() => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    process.env.APP_URL = "https://toddlebook.example";
+    process.env.STRIPE_PRICE_ID = PLAN_PRICE_ID;
+    // Nothing listens on port 1, so any database access fails at once. That
+    // is how these tests prove the plan gate runs BEFORE the user-state
+    // lookups: reaching them without a database would reject the call.
+    process.env.DATABASE_URL = "postgres://127.0.0.1:1/plan_gate_unit";
+  });
+
+  it.each(NON_PLAN_PRICES)(
+    "creates no Checkout session for a Price that is %s (%s)",
+    async (_problem, _label, price) => {
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { gateway, createCheckoutSession, retrievePrice } =
+        gatewayServing(price);
+
+      const result = await createCheckoutSessionForUser(planUser, {}, {
+        gateway,
+      });
+
+      expect(result).toEqual(notConfigured);
+      expect(retrievePrice).toHaveBeenCalledWith(PLAN_PRICE_ID);
+      expect(createCheckoutSession).not.toHaveBeenCalled();
+      errorLog.mockRestore();
+    },
+  );
+
+  it("creates no Checkout session and asks for a retry when the Price cannot be retrieved", async () => {
+    const { gateway, createCheckoutSession } = gatewayServing(
+      matchingPrice(),
+      new Error("stripe timeout"),
+    );
+
+    const result = await createCheckoutSessionForUser(planUser, {}, {
+      gateway,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "DEPENDENCY_UNAVAILABLE",
+        message: "Checkout is temporarily unavailable. Try again in a moment.",
+      },
+    });
+    expect(createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("does not touch Stripe when no Price is configured at all", async () => {
+    delete process.env.STRIPE_PRICE_ID;
+    const { gateway, createCheckoutSession, retrievePrice } =
+      gatewayServing(matchingPrice());
+
+    const result = await createCheckoutSessionForUser(planUser, {}, {
+      gateway,
+    });
+
+    expect(result).toEqual(notConfigured);
+    expect(retrievePrice).not.toHaveBeenCalled();
+    expect(createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("lets a Price that matches the plan contract through to Checkout", async () => {
+    const { gateway } = gatewayServing(matchingPrice());
+    await expect(
+      rejectUnlessPlanPrice(gateway, PLAN_PRICE_ID),
+    ).resolves.toBeNull();
+  });
+
+  it("records a refusal by problem name only — no Stripe identifier, value, or user (FR-38)", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { gateway } = gatewayServing({
+      ...matchingPrice(),
+      currency: "usd",
+      unit_amount: 1,
+    });
+
+    await createCheckoutSessionForUser(planUser, {}, { gateway });
+    // Restoring the spy also clears its recorded calls, so read them first.
+    const lines = errorLog.mock.calls.map((call) => String(call[0]));
+    errorLog.mockRestore();
+
+    expect(lines).toHaveLength(1);
+    const line = lines[0] as string;
+    expect(JSON.parse(line)).toMatchObject({
+      level: "error",
+      event: "billing.plan_rejected",
+      problem: "currency",
+    });
+    // No Stripe identifier of any kind, and neither the rejected terms nor
+    // the requesting user.
+    expect(line).not.toMatch(
+      /\b(price|cus|sub|cs|prod|sk|pk|whsec)_[A-Za-z0-9]{4,}/i,
+    );
+    for (const mustNotAppear of ["usd", planUser.id, planUser.email]) {
+      expect(line).not.toContain(mustNotAppear);
+    }
+  });
+});
+
 describe("isAllowedStripeHostedUrl & toBillingStatusView (FR-38 leak prevention)", () => {
   it("allows only exact Stripe hosted domains (and STRIPE_API_BASE when explicitly set for tests)", () => {
     expect(
@@ -427,8 +670,10 @@ describe("billing page copy and architecture guardrails (FR-34; Founder decision
     const withoutBlockComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
     const withoutComments = withoutBlockComments.replace(/\/\/[^\n]*/g, "");
 
-    // Must communicate required policy elements.
-    expect(withoutComments).toContain("SGD 5");
+    // Must communicate required policy elements. The price itself is rendered
+    // from the plan contract: tests/unit/billing-plan-contract.test.ts pins
+    // that contract and proves the page spells no price of its own.
+    expect(withoutComments).toContain("CLOUD_PLAN_COPY.perPeriod");
     expect(withoutComments).toMatch(/paid period/i);
     expect(withoutComments).toMatch(/7-day/i);
     expect(withoutComments).toMatch(/locked\/non-paying/i);

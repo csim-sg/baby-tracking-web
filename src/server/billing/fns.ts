@@ -70,8 +70,9 @@ export const getBillingStatusFn = createServerFn({ method: "GET" }).handler(
 
 /**
  * `billing.checkout` (POST, cloud only): hosted Checkout URL for the single
- * server-configured SGD 5 monthly price. Rejects any client-supplied fields
- * and routes duplicate active/trialing/past_due subscriptions to Portal.
+ * plan-contract price. Rejects any client-supplied fields, refuses unless the
+ * configured Stripe Price matches the plan contract, and routes duplicate
+ * active/trialing/past_due subscriptions to Portal.
  */
 export const createCheckoutSessionFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d)

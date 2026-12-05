@@ -11,15 +11,23 @@
 // evaluates `stripe` too (config-derived presence, no network probe): 200
 // is correct only when every catalog entry is ok — never claim readiness
 // from a single check.
+//
+// Issue #33: each evaluation is observed by the structured logger, which
+// writes one `readiness.changed` line when the outcome (ready, failed
+// checks, offending variables) differs from the previous one — the "why"
+// behind a 200→503 flip. Logging is best-effort and never alters the
+// status or the body below.
 import { defineEventHandler, setResponseStatus } from "nitro/h3";
 
 import "../db/register-database-check";
 import "../auth/register-checks";
 import "../billing/register-checks";
+import { logReadinessChange } from "../observability/signals";
 import { getDigitalReadiness } from "../readiness";
 
 export default defineEventHandler(async (event) => {
   const readiness = await getDigitalReadiness();
+  logReadinessChange(readiness);
   setResponseStatus(event, readiness.ready ? 200 : 503);
   return {
     status: readiness.ready ? "ok" : "unavailable",

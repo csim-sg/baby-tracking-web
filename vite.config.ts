@@ -7,6 +7,12 @@ import tailwindcss from "@tailwindcss/vite";
 // Explicit nitro route handlers (T1 finding F4: this TanStack Start version
 // has no API-route mount and nitro does not scan server/routes/**).
 //
+// - Request logging (issue #33): the FIRST middleware, ahead of the digital
+//   gate, so it wraps every request (the free `/` included) and observes the
+//   final status. It opens the request scope (request id via
+//   AsyncLocalStorage), echoes `x-request-id`, and writes one structured
+//   JSON `http.request` line to stdout — the log-derived 5xx counter. It
+//   imports no digital module, so `/` stays free of digital imports.
 // - /healthz, /readyz: root-level liveness and readiness (FR-43) — never
 //   /api/healthz or /api/readyz.
 // - Digital surface gate (issue #24): /app (+ subtree) and the auth pages are
@@ -49,6 +55,11 @@ import tailwindcss from "@tailwindcss/vite";
 //   no-store/no-referrer via the /marketing/** route rules below, and
 //   /marketing/** never loads GTM (the root render flag is `/`-only).
 const serverHandlers = [
+  {
+    route: "/**",
+    middleware: true,
+    handler: "./src/server/handlers/request-log-middleware.ts",
+  },
   {
     route: "/**",
     middleware: true,

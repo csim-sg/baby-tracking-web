@@ -41,10 +41,13 @@
  *   six call sites above).
  * - The state is resolved once per process on the `globalThis` anchor
  *   (repo pattern for shared server modules that can be emitted into
- *   more than one server graph) and logs at most one boot line stating
- *   active/inactive — never the pin, a variable value or any other
+ *   more than one server graph) and writes at most one boot event stating
+ *   active/inactive (`billing_clock.pinned` / `billing_clock.wall_clock`,
+ *   issue #33) — never the pin, a variable value or any other
  *   user-controlled content.
  */
+
+import { logEvent } from "../observability/logger";
 
 /** Strict ISO-8601 UTC instant with milliseconds, `Z` zone only. */
 const ISO_UTC_MS_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -142,13 +145,10 @@ if (clockStore.__toddlebook_billing_clock__ === undefined) {
     state = { active: false };
   }
   clockStore.__toddlebook_billing_clock__ = state;
-  // At most one boot line, stating active/inactive only — never the pin,
-  // a secret or any other variable value.
-  console.info(
-    state.active
-      ? "[billing-clock] isolated billing-clock test pin active"
-      : "[billing-clock] billing clock seam inactive (wall clock)",
-  );
+  // At most one boot event, stating active/inactive only — never the pin,
+  // a secret or any other variable value. (Issue #33: it is a structured
+  // record like every other line; the event name is the whole message.)
+  logEvent(state.active ? "billing_clock.pinned" : "billing_clock.wall_clock", {});
 }
 
 /**

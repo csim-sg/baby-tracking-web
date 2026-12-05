@@ -9,14 +9,28 @@
 // The module resolves its state at first initialization on the
 // globalThis anchor, so every test clears that anchor and re-imports the
 // module with `vi.resetModules()` after stubbing the environment.
+//
+// Observability (issue #33): the boot line is a structured log event —
+// `billing_clock.wall_clock` says inactive, `billing_clock.pinned` says the
+// pin is active — captured here from the logger sink instead of `console`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  resetLogSink,
+  setLogSink,
+} from "../../src/server/observability/logger";
 
 type ClockModule = typeof import("../../src/server/billing/billing-clock");
 
 const CLOCK_STORE_KEY = "__toddlebook_billing_clock__";
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** Every structured line the clock module wrote, raw (for value safety). */
 let clockInfoLines: string[];
+
+/** The event name of each of those lines — the clock's whole "message". */
+const clockEvents = (): string[] =>
+  clockInfoLines.map((line) => String(JSON.parse(line).event));
 
 function clearClockAnchor(): void {
   delete (globalThis as Record<string, unknown>)[CLOCK_STORE_KEY];
@@ -57,13 +71,16 @@ function activeEnv(): Record<string, string> {
 
 beforeEach(() => {
   clockInfoLines = [];
-  vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
-    clockInfoLines.push(args.map(String).join(" "));
+  // The sink lives on a globalThis anchor, so a re-imported module copy
+  // (vi.resetModules) writes to the same capture.
+  setLogSink((line) => {
+    clockInfoLines.push(line);
   });
   clearClockAnchor();
 });
 
 afterEach(() => {
+  resetLogSink();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -86,7 +103,7 @@ async function expectWallClock(why: string, env: Record<string, string | undefin
   // NOT a frozen instant that sits outside it.
   expect(seen.getTime(), why).toBeGreaterThanOrEqual(before);
   expect(seen.getTime(), why).toBeLessThanOrEqual(after);
-  expect(clockInfoLines.join("\n"), why).toContain("inactive");
+  expect(clockEvents(), why).toContain("billing_clock.wall_clock");
 }
 
 describe("fail-closed defaults (wall clock)", () => {
@@ -95,9 +112,7 @@ describe("fail-closed defaults (wall clock)", () => {
     const before = Date.now();
     const seen = clock.billingNow();
     expect(seen.getTime()).toBeGreaterThanOrEqual(before);
-    expect(clockInfoLines).toHaveLength(1);
-    expect(clockInfoLines[0]).toContain("inactive");
-    expect(clockInfoLines[0]).not.toContain("isolated test pin active");
+    expect(clockEvents()).toEqual(["billing_clock.wall_clock"]);
   });
 
   it("mode missing while everything else is valid → wall clock", async () => {
@@ -107,7 +122,7 @@ describe("fail-closed defaults (wall clock)", () => {
     const clock = await freshClock();
     const seen = clock.billingNow();
     expect(seen.getTime()).toBeGreaterThan(Date.now() - 1000);
-    expect(clockInfoLines.join("\n")).toContain("inactive");
+    expect(clockEvents()).toContain("billing_clock.wall_clock");
   });
 
   it("mode wrong values → wall clock (exact `isolated` only)", async () => {
@@ -251,7 +266,7 @@ describe("±30-day bound", () => {
     });
     const inside = await freshClock();
     expect(inside.billingNow().getTime()).toBe(T0 + THIRTY_DAYS_MS);
-    expect(clockInfoLines.join("\n")).toContain("active");
+    expect(clockEvents()).toContain("billing_clock.pinned");
 
     clearClockAnchor();
     clockInfoLines = [];
@@ -261,7 +276,7 @@ describe("±30-day bound", () => {
     });
     const outside = await freshClock();
     expect(outside.billingNow().getTime()).toBe(T0);
-    expect(clockInfoLines.join("\n")).toContain("inactive");
+    expect(clockEvents()).toContain("billing_clock.wall_clock");
   });
 
   it("exactly 30 days into the past is inside the bound; 1 ms more is outside", async () => {
@@ -284,7 +299,7 @@ describe("±30-day bound", () => {
     });
     const outside = await freshClock();
     expect(outside.billingNow().getTime()).toBe(T0);
-    expect(clockInfoLines.join("\n")).toContain("inactive");
+    expect(clockEvents()).toContain("billing_clock.wall_clock");
   });
 });
 
@@ -300,8 +315,7 @@ describe("active pin (all four conditions hold)", () => {
     // Fresh object each call (no shared mutable Date), same instant.
     expect(first).not.toBe(second);
     expect(first.getTime()).toBeLessThan(Date.now());
-    expect(clockInfoLines).toHaveLength(1);
-    expect(clockInfoLines[0]).toContain("isolated billing-clock test pin active");
+    expect(clockEvents()).toEqual(["billing_clock.pinned"]);
   });
 
   it("future pin (inside the bound): same frozen semantics", async () => {
@@ -332,6 +346,8 @@ describe("active pin (all four conditions hold)", () => {
       STRIPE_SECRET_KEY: secret,
     });
     await freshClock();
+    // Exactly one line was written (so the checks below are not vacuous).
+    expect(clockEvents()).toEqual(["billing_clock.pinned"]);
     const joined = clockInfoLines.join("\n");
     expect(joined).not.toContain(pin.toISOString());
     expect(joined).not.toContain(secret);
@@ -344,6 +360,7 @@ describe("active pin (all four conditions hold)", () => {
       ...activeEnv(),
       STRIPE_SECRET_KEY: "sk_live_should_never_be_logged",
     });
+    expect(clockEvents()).toEqual(["billing_clock.wall_clock"]);
     expect(clockInfoLines.join("\n")).not.toContain("sk_live_should_never_be_logged");
   });
 });
@@ -383,7 +400,7 @@ describe("one decision per process (globalThis anchor)", () => {
     expect(first.billingNow().getTime()).toBeLessThanOrEqual(Date.now());
     expect(second.billingNow().getTime()).toBeLessThanOrEqual(Date.now());
     expect(clockInfoLines).toHaveLength(1);
-    expect(clockInfoLines[0]).toContain("inactive");
+    expect(clockEvents()).toEqual(["billing_clock.wall_clock"]);
   });
 });
 

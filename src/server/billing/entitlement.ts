@@ -33,9 +33,16 @@
  *
  * Operation-level `read` remains a permission, not a post-subscription
  * offer: nothing here creates a read-only access kind.
+ *
+ * Observability (issue #33; SPEC §Metrics "entitlement denials"): every
+ * refusal below is one structured `entitlement.denied` event naming the
+ * boundary (`surface`) and the access kind (`access`) — never a user id,
+ * email or subscription reference. The event is the counter; `request_id`
+ * correlates it with the request line.
  */
 
 import type { Envelope } from "../envelope";
+import { logEvent } from "../observability/logger";
 import { readRuntimeConfig } from "../runtime-config";
 import { billingNow } from "./billing-clock";
 import {
@@ -116,6 +123,7 @@ export async function requireCareAccess(
   if (kind === "full") {
     return null;
   }
+  logEvent("entitlement.denied", { surface: "care", access: kind });
   if (kind === "billing_only") {
     return {
       ok: false,
@@ -147,6 +155,7 @@ export async function requireSettingsAccess(
 ): Promise<Envelope<never> | null> {
   const kind = await resolveAccess(userId, now);
   if (kind === "locked") {
+    logEvent("entitlement.denied", { surface: "settings", access: "locked" });
     return {
       ok: false,
       error: {

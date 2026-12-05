@@ -23,6 +23,14 @@
  * The application NEVER calls this: migrations run as a separate one-shot
  * step before a new version is exposed. Never run it from the app process.
  *
+ * Observability (issue #33; SPEC §Observability "Logs"): besides the
+ * operator lines, the run writes exactly one structured JSON event to
+ * stdout — `migration.completed` (how many application migrations are
+ * verified applied, and the latest one: the migration-version signal) or
+ * `migration.failed` with a stable code. The event never carries the raw
+ * error text (a driver error can name the host or the database user), and
+ * the connection URL is never logged at all — not even masked.
+ *
  * Env: DATABASE_URL (required). APP_URL (optional; auth runner baseURL).
  * Exit codes: 0 success (including idempotent re-run), 1 any failure.
  */
@@ -32,31 +40,40 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { authMigrationOptions } from "../src/server/db/auth-migration-config.ts";
+// Same type-stripped loading as the config above (issue #33).
+import { logEvent } from "../src/server/observability/logger.ts";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(scriptDir, "..", "src", "server", "db", "migrations");
 
-function fail(message) {
+/**
+ * Ends the run with a failure: the operator line on stderr (the #23
+ * convention) plus ONE structured `migration.failed` event carrying the
+ * stable `code` (and the migration file stem when one is at fault). stdout
+ * is synchronous on Linux, so the event is out before the exit.
+ */
+function fail(code, message, file) {
   console.error(`migrate: FAILED: ${message}`);
+  logEvent("migration.failed", file ? { code, file } : { code });
   process.exit(1);
-}
-
-/** Masks credentials; connection URLs are never echoed whole. */
-function sanitizeUrl(url) {
-  return url.replace(/\/\/[^@/]*@/, "//***@");
 }
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || databaseUrl.trim() === "") {
-  fail("DATABASE_URL is not set; refusing to migrate");
+  fail("DATABASE_URL_NOT_SET", "DATABASE_URL is not set; refusing to migrate");
 }
-console.log(`migrate: target ${sanitizeUrl(databaseUrl)}`);
+// The connection URL is never logged — not even masked (SPEC §Observability
+// "Logs"; issue #33): a host or database name is still part of the URL.
+console.log("migrate: target database set (connection URL is never logged)");
 
 const pool = new Pool({
   connectionString: databaseUrl,
   connectionTimeoutMillis: 10000,
 });
 
+// Which stable failure code the outer catch reports (narrowed as the run
+// progresses, so the structured event names the phase that actually failed).
+let phase = "AUTH_RUNNER_FAILED";
 try {
   // --- Phase 1: auth-owned tables (library runner) ---
   const plan = await getMigrations(authMigrationOptions(pool), {
@@ -83,10 +100,12 @@ try {
     .filter((name) => name.endsWith(".sql"))
     .sort();
   if (files.length === 0) {
-    fail(`no application migration files found in ${migrationsDir}`);
+    fail("NO_MIGRATION_FILES", `no application migration files found in ${migrationsDir}`);
   }
 
+  phase = "CONNECT_FAILED";
   const client = await pool.connect();
+  phase = "APPLICATION_MIGRATION_FAILED";
   try {
     const before = await client.query(
       "SELECT to_regclass($1)::text AS present",
@@ -107,7 +126,11 @@ try {
         console.log(`migrate: applied ${file} (one transaction, idempotent)`);
       } catch (error) {
         await client.query("ROLLBACK");
-        fail(`application migration ${file} failed; rolled back: ${error.message}`);
+        fail(
+          "APPLICATION_MIGRATION_FAILED",
+          `application migration ${file} failed; rolled back: ${error.message}`,
+          file.replace(/\.sql$/, ""),
+        );
       }
     }
   } finally {
@@ -117,8 +140,12 @@ try {
   console.log(
     `migrate: OK — ${files.length} application migration file(s) verified applied; forward-only; re-run is a no-op`,
   );
+  logEvent("migration.completed", {
+    migrations: files.length,
+    latest: files.at(-1).replace(/\.sql$/, ""),
+  });
 } catch (error) {
-  fail(`migration failed: ${error.message}`);
+  fail(phase, `migration failed: ${error.message}`);
 } finally {
   await pool.end().catch(() => {});
 }

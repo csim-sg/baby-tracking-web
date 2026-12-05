@@ -44,6 +44,13 @@
  * honest about the support path without inventing an address (#40 owns the
  * real contact). The serializer's byte-limit test seam is never exposed
  * over HTTP.
+ *
+ * Observability (issue #33): each outcome that is not already visible in
+ * the request line's status is one structured event — `export.created` on
+ * the 200, `export.too_large` on the 413 (a user needs the support path)
+ * and `export.failed` (stable code `GENERATION_FAILED`) on the 503. An
+ * export log carries no owner, child, size or content: the event is the
+ * counter, and the `request_id` correlates it with the request line.
  */
 import { defineEventHandler } from "nitro/h3";
 
@@ -54,6 +61,7 @@ import {
   serializeOwnerExport,
 } from "../care/export";
 import { gateResponseFor } from "../digital-gate";
+import { logEvent } from "../observability/logger";
 import { getDigitalReadiness } from "../readiness";
 
 /** Every outcome of this endpoint carries these (D11/D12: no-store always). */
@@ -174,13 +182,16 @@ export async function handleExportRequest(
       session.user.email,
     );
     if (!outcome.ok) {
+      logEvent("export.too_large", {});
       return tooLargeResponse();
     }
+    logEvent("export.created", {});
     return new Response(outcome.body, {
       status: 200,
       headers: exportDownloadHeaders(outcome.filename),
     });
   } catch {
+    logEvent("export.failed", { code: "GENERATION_FAILED" });
     return exportFailureResponse();
   }
 }

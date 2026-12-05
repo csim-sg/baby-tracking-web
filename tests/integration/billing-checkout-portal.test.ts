@@ -7,13 +7,33 @@
 // the migrated schema. Exercises the REAL `stripe@23.2.0` SDK over local HTTP
 // against a mock Stripe API server via `STRIPE_API_BASE` — zero Stripe SDK
 // stubs, zero external network calls, full wire-level request assertions.
+//
+// The services' structured log lines (issue #33; FR-38) are captured from the
+// sink: one `billing.checkout_created` / `billing.portal_created` per hosted
+// session the server hands over, inside the scope of the request that asked;
+// a refused plan Price as one `billing.plan_rejected`; and no line at all for
+// a refusal, a conflict or a session Stripe created but the server rejected.
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
+import type { BillingStripeGateway } from "../../src/server/billing/checkout-portal";
 import { CLOUD_PLAN_PRICE } from "../../src/server/billing/plan-contract";
+import {
+  resetLogSink,
+  runWithRequestContext,
+  setLogSink,
+} from "../../src/server/observability/logger";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const describeDb = TEST_DATABASE_URL ? describe : describe.skip;
@@ -315,12 +335,68 @@ describeDb(
     let verifyCheckoutReturnForUser: typeof import("../../src/server/billing/checkout-portal").verifyCheckoutReturnForUser;
     let requireCareAccess: typeof import("../../src/server/billing/entitlement").requireCareAccess;
 
+    // -- the structured lines the services write (issue #33) ---------------- //
+    //
+    // Captured from the sink. The service is called directly, so a line is
+    // outside any request scope (`request_id` null) unless a test opens one
+    // with `runWithRequestContext`, as the middleware does in production.
+    let lines: string[];
+    const records = () =>
+      lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const eventsOf = (name: string) =>
+      records().filter((record) => record.event === name);
+    /** A hosted session the server handed to the user — the only two events that say so. */
+    const sessionEvents = () =>
+      records().filter((record) =>
+        ["billing.checkout_created", "billing.portal_created"].includes(
+          String(record.event),
+        ),
+      );
+    /** The fixed keys every record starts from, in order (logger.ts `baseRecord`). */
+    const BASE_KEYS = [
+      "timestamp",
+      "level",
+      "event",
+      "request_id",
+      "mode",
+      "route_template",
+      "method",
+      "status",
+      "duration_ms",
+    ];
+    /** A record as the logger writes it outside a request: the base keys, then `fields`. */
+    const recordOf = (
+      level: string,
+      event: string,
+      fields: Record<string, unknown> = {},
+    ) => ({
+      timestamp: expect.any(String),
+      level,
+      event,
+      request_id: null,
+      mode: "cloud",
+      route_template: null,
+      method: null,
+      status: null,
+      duration_ms: null,
+      ...fields,
+    });
+    /** The scope the request-logging middleware opens for a POST server function. */
+    const REQUEST = {
+      requestId: "0f8a9b3c-5d2e-4f60-9a71-2b3c4d5e6f70",
+      routeTemplate: "/_serverFn/$id",
+      method: "POST",
+    } as const;
+    /** Every account this file creates, so no line can be shown to name one. */
+    const accountIds: string[] = [];
+
     async function insertUser(
       label: string,
       emailVerified = true,
     ): Promise<{ id: string; email: string; emailVerified: boolean }> {
       const id = randomUUID();
       const email = `${label}.${randomUUID()}@checkout.test.example`;
+      accountIds.push(id);
       await pool.query(
         `INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt")
          VALUES ($1, $2, $3, $4, now(), now())`,
@@ -360,6 +436,14 @@ describeDb(
     }
 
     beforeAll(async () => {
+      // The service module loads the billing clock, whose boot event fires
+      // on import — before any beforeEach. A sink has to be in place first,
+      // or that one line goes to the real stdout.
+      lines = [];
+      setLogSink((line) => {
+        lines.push(line);
+      });
+
       const started = await startMockStripeServer(mockState);
       mockServer = started.server;
       mockBaseUrl = started.baseUrl;
@@ -398,6 +482,7 @@ describeDb(
     });
 
     beforeEach(() => {
+      lines = [];
       mockState.requests.length = 0;
       mockState.prices.clear();
       mockState.prices.set(SERVER_PRICE_ID, planPrice());
@@ -409,7 +494,24 @@ describeDb(
       process.env.STRIPE_API_BASE = mockBaseUrl;
     });
 
+    afterEach(() => {
+      // Whatever event a line is, it names no account, address, session,
+      // customer, subscription, Price, Stripe event or configuration object,
+      // and no hosted URL (FR-38). Swept after every test in this file.
+      const text = lines.join("\n");
+      expect(text).not.toMatch(
+        /\b(cus|sub|cs|price|evt|prod|bpc|bps)_[A-Za-z0-9]/,
+      );
+      expect(text).not.toContain("@");
+      expect(text).not.toContain("checkout.test.example");
+      expect(text).not.toMatch(/hosted\/|127\.0\.0\.1|https?:/);
+      for (const id of accountIds) {
+        expect(text, `line names account ${id}`).not.toContain(id);
+      }
+    });
+
     afterAll(async () => {
+      resetLogSink();
       await pool?.end();
       await new Promise<void>((resolve) => mockServer?.close(() => resolve()));
     });
@@ -443,13 +545,30 @@ describeDb(
       if (!forged.ok) expect(forged.error.code).toBe("VALIDATION");
       expect(mockState.requests).toHaveLength(0);
 
-      // Legitimate Checkout creation hits real Stripe SDK → local mock server.
-      const created = await createCheckoutSessionForUser(userA, {});
+      // Legitimate Checkout creation hits real Stripe SDK → local mock server,
+      // inside a request scope as it runs in production (the server function
+      // is called while the request is open): the event must carry that
+      // scope, so it reads with the request's `http.request` line.
+      const created = await runWithRequestContext(REQUEST, () =>
+        createCheckoutSessionForUser(userA, {}),
+      );
       expect(created.ok).toBe(true);
       if (!created.ok) return;
       expect(created.data.url).toMatch(
         new RegExp(`^${mockBaseUrl}/hosted/checkout/cs_test_mock_`),
       );
+      // Exactly one `billing.checkout_created`, and the event name is the
+      // whole record: the nine base keys, in the request's scope — the same
+      // request id the response carries as `x-request-id`. The status read
+      // and the forged attempt before it wrote no session event.
+      expect(sessionEvents()).toEqual([
+        recordOf("info", "billing.checkout_created", {
+          request_id: REQUEST.requestId,
+          route_template: "/_serverFn/$id",
+          method: "POST",
+        }),
+      ]);
+      expect(Object.keys(sessionEvents()[0]!)).toEqual(BASE_KEYS);
 
       // Inspect actual wire traffic sent by the real Stripe SDK: the plan
       // Price is retrieved and verified FIRST, and only then is a Checkout
@@ -559,7 +678,6 @@ describeDb(
     });
 
     it("refuses Checkout while the configured Price is not the advertised plan: no session, no access (FR-28/FR-34)", async () => {
-      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
       const user = await insertUser("plan-gate");
       const notConfigured = {
         ok: false,
@@ -620,11 +738,10 @@ describeDb(
         expect(traffic(), label).toEqual([
           `GET /v1/prices/${SERVER_PRICE_ID}`,
         ]);
-        const logged = errorLog.mock.calls.at(-1)?.[0];
-        expect(JSON.parse(String(logged)), label).toMatchObject({
-          event: "billing.plan_rejected",
-          problem,
-        });
+        // The refusal is one structured line: the problem name only.
+        expect(records().at(-1), label).toEqual(
+          recordOf("error", "billing.plan_rejected", { problem }),
+        );
       }
 
       // The configured Price does not exist at Stripe.
@@ -647,6 +764,12 @@ describeDb(
         },
       });
       expect(traffic()).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
+      // A Price Stripe could not return is not a plan rejection: nothing was
+      // learned about it, so nothing was written — the count is still the
+      // eight mismatches plus the absent Price.
+      expect(eventsOf("billing.plan_rejected")).toHaveLength(
+        nonPlanPrices.length + 1,
+      );
 
       // The same holds for an account whose Checkout attempt would normally
       // be routed to the Billing Portal: the plan gate runs first.
@@ -686,18 +809,25 @@ describeDb(
         expect(care.error.code).toBe("PAYMENT_REQUIRED");
       }
 
-      // Each refusal was recorded by problem name only (FR-38).
-      const loggedLines = errorLog.mock.calls.map((call) => String(call[0]));
-      errorLog.mockRestore();
-      expect(loggedLines.map((line) => JSON.parse(line).problem)).toEqual([
-        ...nonPlanPrices.map(([problem]) => problem),
-        "missing",
-        "currency",
+      // Each refusal is one structured line carrying the problem name only
+      // (FR-38): through the catalog, so each has the base keys and no
+      // other field — no Price id, none of the rejected terms, no account.
+      expect(eventsOf("billing.plan_rejected")).toEqual([
+        ...nonPlanPrices.map(([problem]) =>
+          recordOf("error", "billing.plan_rejected", { problem }),
+        ),
+        recordOf("error", "billing.plan_rejected", { problem: "missing" }),
+        recordOf("error", "billing.plan_rejected", { problem: "currency" }),
       ]);
-      for (const line of loggedLines) {
-        expect(line).not.toContain(SERVER_PRICE_ID);
-        expect(line).not.toContain("usd");
+      for (const record of eventsOf("billing.plan_rejected")) {
+        expect(Object.keys(record)).toEqual([...BASE_KEYS, "problem"]);
       }
+      // No line of any event — the entitlement denials of the care checks
+      // included — quotes the Price id or the rejected terms.
+      expect(lines.join()).not.toContain(SERVER_PRICE_ID);
+      expect(lines.join()).not.toContain("usd");
+      // None of these refusals created a session the user was handed.
+      expect(sessionEvents()).toEqual([]);
 
       // Once the Price matches the plan contract again, Checkout is offered.
       mockState.requests.length = 0;
@@ -707,6 +837,11 @@ describeDb(
       expect(traffic()).toEqual([
         `GET /v1/prices/${SERVER_PRICE_ID}`,
         "POST /v1/checkout/sessions",
+      ]);
+      // That session is the one `billing.checkout_created` of this test —
+      // written after the ten plan rejections, not instead of them.
+      expect(sessionEvents()).toEqual([
+        recordOf("info", "billing.checkout_created"),
       ]);
     });
 
@@ -736,6 +871,8 @@ describeDb(
         expect(forgedCustomer.error.code).toBe("VALIDATION");
       }
       expect(mockState.requests).toHaveLength(0);
+      // Neither refused request counts as a session the user was handed.
+      expect(sessionEvents()).toEqual([]);
 
       // Legitimate Portal call ensures period-end cancellation configuration and uses owner's customer ID.
       const portal = await createPortalSessionForUser(activeUser, {
@@ -747,6 +884,15 @@ describeDb(
           new RegExp(`^${mockBaseUrl}/hosted/portal/bps_test_`),
         );
       }
+      // Exactly one `billing.portal_created` — the session just handed over.
+      // It is the whole record: the base keys, and no session, customer,
+      // return path or account anywhere on the line.
+      expect(eventsOf("billing.portal_created")).toEqual([
+        recordOf("info", "billing.portal_created"),
+      ]);
+      expect(Object.keys(eventsOf("billing.portal_created")[0]!)).toEqual(
+        BASE_KEYS,
+      );
 
       const configCreateReq = mockState.requests.find(
         (r) =>
@@ -846,6 +992,19 @@ describeDb(
           (r) => r.path === `/v1/prices/${SERVER_PRICE_ID}`,
         ),
       ).toHaveLength(3);
+      // Each conflict did mint a Portal session for the user's convenience
+      // (that is the `portalUrl` they were answered with) — and none of them
+      // is a `billing.portal_created`: a refused Checkout is not a Portal
+      // the user asked for, whichever session it carries. Nor a Checkout.
+      expect(
+        mockState.requests.filter(
+          (r) =>
+            r.method === "POST" && r.path === "/v1/billing_portal/sessions",
+        ),
+      ).toHaveLength(3);
+      expect(sessionEvents()).toEqual([
+        recordOf("info", "billing.portal_created"),
+      ]);
     });
 
     it("denies locked/non-paying accounts, unverified cloud emails, and non-subscribed Portal attempts; self-host returns NOT_FOUND without touching Stripe (FR-06/FR-26/FR-33)", async () => {
@@ -920,6 +1079,138 @@ describeDb(
       expect(
         mockState.requests.map((r) => `${r.method} ${r.path}`),
       ).toEqual([`GET /v1/prices/${SERVER_PRICE_ID}`]);
+      // A locked account, an unverified email, an account without a
+      // subscription and a self-host refusal: no session was handed to
+      // anyone, so no session event — and the one Price lookup passed, so
+      // no plan rejection either.
+      expect(sessionEvents()).toEqual([]);
+      expect(eventsOf("billing.plan_rejected")).toEqual([]);
+    });
+
+    it("writes no hosted-session event when Stripe fails, answers a URL the server refuses, or is not configured (FR-26/FR-28/FR-38; issue #33)", async () => {
+      // A Checkout candidate (no subscription) and a Portal candidate (an
+      // active one): each operation needs an account that reaches its call.
+      const checkoutUser = await insertUser("no-session-checkout");
+      const portalUser = await insertUser("no-session-portal");
+      await insertMirror({
+        userId: portalUser.id,
+        customerId: `cus_no_session_${randomUUID().slice(0, 8)}`,
+        subscriptionId: `sub_no_session_${randomUUID().slice(0, 8)}`,
+        status: "active",
+      });
+      const refusedWith = (message: string) => ({
+        ok: false,
+        error: { code: "DEPENDENCY_UNAVAILABLE", message },
+      });
+      const sessionPosts = () =>
+        mockState.requests
+          .filter(
+            (r) =>
+              r.method === "POST" &&
+              (r.path === "/v1/checkout/sessions" ||
+                r.path === "/v1/billing_portal/sessions"),
+          )
+          .map((r) => r.path);
+
+      // An unknown mode: refused before Stripe is read.
+      process.env.DEPLOYMENT_MODE = "onprem";
+      for (const res of [
+        await createCheckoutSessionForUser(checkoutUser, {}),
+        await createPortalSessionForUser(portalUser, {}),
+      ]) {
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.error.code).toBe("NOT_FOUND");
+      }
+      process.env.DEPLOYMENT_MODE = "cloud";
+
+      // Not configured: no Price to sell, then no APP_URL to return to.
+      mockState.requests.length = 0;
+      delete process.env.STRIPE_PRICE_ID;
+      expect((await createCheckoutSessionForUser(checkoutUser, {})).ok).toBe(
+        false,
+      );
+      process.env.STRIPE_PRICE_ID = SERVER_PRICE_ID;
+      delete process.env.APP_URL;
+      expect((await createCheckoutSessionForUser(checkoutUser, {})).ok).toBe(
+        false,
+      );
+      expect((await createPortalSessionForUser(portalUser, {})).ok).toBe(false);
+      process.env.APP_URL = APP_ORIGIN;
+      expect(mockState.requests).toHaveLength(0);
+
+      // Stripe fails to create the session — the real SDK against the
+      // mock's 503. Both calls reached Stripe and failed there.
+      mockState.requests.length = 0;
+      mockState.failNextCheckoutCreate = true;
+      mockState.failNextPortalCreate = true;
+      expect(await createCheckoutSessionForUser(checkoutUser, {})).toEqual(
+        refusedWith(
+          "Checkout is temporarily unavailable. Try again in a moment.",
+        ),
+      );
+      expect(await createPortalSessionForUser(portalUser, {})).toEqual(
+        refusedWith(
+          "The Billing Portal is temporarily unavailable. Try again in a moment.",
+        ),
+      );
+      expect(sessionPosts()).toEqual([
+        "/v1/checkout/sessions",
+        "/v1/billing_portal/sessions",
+      ]);
+
+      // Stripe answers, but with a URL the server refuses to hand to the
+      // user: a session Stripe created is not a session the user was handed.
+      const offHost: BillingStripeGateway = {
+        createCheckoutSession: async () => ({
+          id: "cs_test_off_host_1234",
+          url: "https://evil.example/pay/cs_test_off_host_1234",
+        }),
+        createPortalSession: async () => ({
+          url: "https://evil.example/p/session/off_host",
+        }),
+        retrievePrice: async () => planPrice(),
+        retrieveCheckoutSession: async () => null,
+        retrieveSubscription: async () => ({}),
+      };
+      expect(
+        await createCheckoutSessionForUser(
+          checkoutUser,
+          {},
+          {
+            gateway: offHost,
+          },
+        ),
+      ).toEqual(
+        refusedWith(
+          "Checkout could not be started right now. Try again in a moment.",
+        ),
+      );
+      expect(
+        await createPortalSessionForUser(
+          portalUser,
+          {},
+          {
+            gateway: offHost,
+          },
+        ),
+      ).toEqual(
+        refusedWith(
+          "The Billing Portal could not be opened right now. Try again in a moment.",
+        ),
+      );
+
+      // Two sessions Stripe could not create, two it created but the server
+      // refused to hand over — and not one of the four attempts an event.
+      expect(sessionEvents()).toEqual([]);
+      expect(eventsOf("billing.plan_rejected")).toEqual([]);
+
+      // The same account and the same call, once Stripe answers properly:
+      // that — and only that — is the event.
+      const handedOver = await createCheckoutSessionForUser(checkoutUser, {});
+      expect(handedOver.ok).toBe(true);
+      expect(sessionEvents()).toEqual([
+        recordOf("info", "billing.checkout_created"),
+      ]);
     });
   },
 );

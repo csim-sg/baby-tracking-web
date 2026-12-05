@@ -21,6 +21,15 @@
  * verification-mode shape is the library's own generic duplicate response
  * (F7), and the no-verification shape is identical for new and existing
  * accounts. No email addresses or tokens are logged anywhere.
+ *
+ * Observability (issue #33; SPEC §Observability "Logs"): the structured
+ * events emitted here carry a REASON CODE, never an input value — a
+ * failed sign-in logs `auth.signin_failed` with `reason`, a completed reset
+ * logs `auth.reset_completed`, a locked account refused anywhere logs
+ * `entitlement.denied` with the boundary it hit. `auth.signup` and
+ * `auth.verification_sent` are emitted by the runtime instance
+ * (./instance.ts), where the account is actually created / the mail
+ * actually sent.
  */
 
 import { createServerFn } from "@tanstack/react-start";
@@ -32,7 +41,9 @@ import {
   guardMutation,
   setDocumentSecurityHeaders,
 } from "./guard";
+import { classifyAuthFailure } from "./auth-failure";
 import { appUrl, getAuthInstance } from "./instance";
+import { logEvent } from "../observability/logger";
 import { changePasswordAndRevokeAll } from "./password-change";
 import { normalizeEmail, looksLikeEmail } from "./email";
 import { readRuntimeConfig } from "../runtime-config";
@@ -74,14 +85,16 @@ function genericError(): Envelope<never> {
   };
 }
 
-/** Maps a Better Auth APIError to a non-distinguishing envelope. */
+/**
+ * Maps a Better Auth APIError to a non-distinguishing envelope through the
+ * ONE classification the log reason code uses too (./auth-failure.ts).
+ */
 function authErrorEnvelope(
   statusName: string | undefined,
   fallback: string,
 ): Envelope<never> {
-  switch (statusName) {
-    case "UNAUTHORIZED":
-    case "INVALID_EMAIL_OR_PASSWORD":
+  switch (classifyAuthFailure(statusName)) {
+    case "invalid_credentials":
       return {
         ok: false,
         error: {
@@ -89,8 +102,7 @@ function authErrorEnvelope(
           message: "Invalid email or password.",
         },
       };
-    case "FORBIDDEN":
-    case "EMAIL_NOT_VERIFIED":
+    case "email_not_verified":
       return {
         ok: false,
         error: {
@@ -98,7 +110,7 @@ function authErrorEnvelope(
           message: "Please verify your email before signing in.",
         },
       };
-    default:
+    case "error":
       return { ok: false, error: { code: "INTERNAL", message: fallback } };
   }
 }
@@ -201,6 +213,7 @@ export const getAppGate = createServerFn({ method: "GET" }).handler(
     // transition itself already revoked the session rows server-side).
     const { resolveAccess } = await import("../billing/entitlement");
     if ((await resolveAccess(session.user.id)) === "locked") {
+      logEvent("entitlement.denied", { surface: "app", access: "locked" });
       return { kind: "locked" };
     }
     const config = readRuntimeConfig();
@@ -316,11 +329,23 @@ export const signIn = createServerFn({ method: "POST" })
     if (Object.keys(fields).length > 0) {
       return validationError(fields);
     }
-    await enforceRateLimits("sign-in", email);
+    await enforceRateLimits("sign-in", email).catch((error: unknown) => {
+      // The limiter's 429 is a failed sign-in. It is also what the limiter
+      // answers when its store errors (fail closed) — the same envelope, so
+      // not a separate reason here; a failing store shows up as a failed
+      // `database` check in `readiness.changed`.
+      logEvent("auth.signin_failed", { reason: "rate_limited" });
+      throw error;
+    });
 
     // Locked/non-paying refusal (before the library mints a session).
     const { signInAllowedForEmail } = await import("../billing/entitlement");
     if (!(await signInAllowedForEmail(email))) {
+      logEvent("entitlement.denied", { surface: "sign_in", access: "locked" });
+      // The SAME uniform reason an unknown email or wrong password gets:
+      // the auth log line never says the account exists or is locked —
+      // only the correlated entitlement event does.
+      logEvent("auth.signin_failed", { reason: "invalid_credentials" });
       return authErrorEnvelope("UNAUTHORIZED", "Sign-in failed. Try again.");
     }
 
@@ -336,11 +361,13 @@ export const signIn = createServerFn({ method: "POST" })
     } catch (error) {
       const e = error as { status?: string | number; code?: string };
       if (typeof e.status === "string" || typeof e.status === "number") {
-        return authErrorEnvelope(
-          typeof e.status === "string" ? e.status : undefined,
-          "Sign-in failed. Try again.",
-        );
+        const statusName = typeof e.status === "string" ? e.status : undefined;
+        logEvent("auth.signin_failed", {
+          reason: classifyAuthFailure(statusName),
+        });
+        return authErrorEnvelope(statusName, "Sign-in failed. Try again.");
       }
+      logEvent("auth.signin_failed", { reason: "error" });
       return genericError();
     }
   });
@@ -478,6 +505,7 @@ export const resetPassword = createServerFn({ method: "POST" })
         returnHeaders: true,
       });
       cookiesFromOutcome(outcome);
+      logEvent("auth.reset_completed", {});
       return { ok: true, data: { reset: true } };
     } catch (error) {
       const e = error as { status?: string | number; code?: string };

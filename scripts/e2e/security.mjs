@@ -798,17 +798,27 @@ async function boundarySection(server) {
     );
   }
   // The two layers agree: a same-origin `Sec-Fetch-Site` does not excuse a
-  // missing or foreign Origin — refused here, before the body is read.
+  // missing or foreign Origin. Both layers answer the same typed 403, so
+  // the response alone cannot tell which one refused — whether the body was
+  // read first can: the 403 below arrives while the declared body is still
+  // withheld, which only a refusal at the boundary can do.
+  const CAP_BYTES = String(CAP + 1);
   for (const [label, extra] of [
     ["`Sec-Fetch-Site: same-origin` and no Origin", { "sec-fetch-site": "same-origin" }],
     ["`Sec-Fetch-Site: same-origin` under a foreign Origin", { "sec-fetch-site": "same-origin", origin: "https://evil.example" }],
   ]) {
-    const response = await send(server.port, {
+    const withheld = await socket(server.port, {
       path,
-      headers: { ...RPC_HEADERS, ...extra },
-      body: atCap,
+      headers: { ...RPC_HEADERS, "content-length": CAP_BYTES, ...extra },
+      finish: false,
     });
-    expectEnvelope(`POST with ${label}: 403 — the boundary agrees with the handler guard`, response, 403, "FORBIDDEN", NOT_ALLOWED);
+    expectEnvelope(
+      `POST with ${label}: 403 from the boundary, while its body is still withheld`,
+      withheld,
+      403,
+      "FORBIDDEN",
+      NOT_ALLOWED,
+    );
   }
   for (const [label, extra, refused] of [
     ["a foreign origin", { origin: "https://evil.example" }, true],
@@ -1310,7 +1320,7 @@ const BASE_KEYS = [
   "duration_ms",
 ];
 
-async function browserSection(pool, server, browser) {
+async function browserSection(pool, server, browser, otherOrigin) {
   const { newPage } = browser;
   const origin = new URL(server.base).origin;
   const signInKeys = () => [
@@ -1359,6 +1369,8 @@ async function browserSection(pool, server, browser) {
     }
     const landed = new URL(page.url());
     const html = left ? await page.content() : "";
+    // Where the page was when the wait ran out, for a sign-in that did not leave.
+    const shown = left ? "" : ` (the page was at ${page.url().slice(0, 80)})`;
     if (shot && left) {
       await page.screenshot({
         path: join(screenshotDir, `${shot}-landed.png`),
@@ -1366,14 +1378,14 @@ async function browserSection(pool, server, browser) {
       });
     }
     await page.context().close();
-    return { status: response.status(), left, landed, html };
+    return { status: response.status(), left, landed, html, shown };
   };
 
   const first = await signInFrom("/sign-in", "sign-in");
   check(
     "a real sign-in: the browser's document passes the boundary (200) and leaves the sign-in page",
     first.status === 200 && first.left && first.landed.origin === origin,
-    `status ${first.status}; ${first.left ? `landed on ${first.landed.pathname}` : "never left the sign-in page"}`,
+    `status ${first.status}; ${first.left ? `landed on ${first.landed.pathname}` : `never left the sign-in page${first.shown}`}`,
   );
   check(
     "a real sign-in lands on `/app` (the default return path)",
@@ -1382,8 +1394,11 @@ async function browserSection(pool, server, browser) {
   );
 
   // The open-redirect vectors. Every one is a real sign-in on a fresh
-  // context, so the page's own navigation is what is observed.
+  // context, so the page's own navigation is what is observed. The first
+  // points at the harness's OTHER server — a different, live origin — so an
+  // open redirect would be seen as a real landing, not as a DNS error.
   for (const [label, vector, landsOn] of [
+    ["an absolute URL to another live origin", `${otherOrigin}/anywhere`, "/app"],
     ["an absolute URL", "https://evil.example/", "/app"],
     ["a scheme-relative URL", "//evil.example/", "/app"],
     ["a backslash host", "/\\evil.example/", "/app"],
@@ -1399,7 +1414,7 @@ async function browserSection(pool, server, browser) {
     check(
       `return=${label}: stays on the application's origin`,
       outcome.left && outcome.status === 200 && outcome.landed.origin === origin,
-      outcome.left ? `status ${outcome.status}; landed on ${outcome.landed.href.slice(0, 90)}` : `status ${outcome.status}; never left the sign-in page`,
+      outcome.left ? `status ${outcome.status}; landed on ${outcome.landed.href.slice(0, 90)}` : `status ${outcome.status}; never left the sign-in page${outcome.shown}`,
     );
     check(
       `return=${label}: lands on ${landsOn}`,
@@ -1548,7 +1563,7 @@ async function run() {
     await browserSection(pool, primary, {
       newPage: () =>
         browser.newContext().then((context) => context.newPage()),
-    });
+    }, proxied.base);
 
     section("no GTM or Sentry in what the server serves (self-host)");
     await scanSection(primary, browser);

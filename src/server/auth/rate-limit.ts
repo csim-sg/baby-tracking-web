@@ -178,6 +178,16 @@ export const RATE_LIMIT_POLICIES = {
    * ADR does not name them (D13).
    */
   "entry-write": { ip: { limit: 90, windowSeconds: 60 * 10 }, identifier: { limit: 30, windowSeconds: 60 * 10 } },
+  /**
+   * Cloud billing mutations (issue #30; ADR-002 §1 control 2; SPEC §Security:
+   * "Sign-in, sign-up, reset, checkout creation, and entry writes have
+   * independent limits"). Independent per-IP and per-account PostgreSQL
+   * budgets for Checkout creation, Billing Portal creation, and Checkout
+   * return verification.
+   */
+  "billing-checkout": { ip: { limit: 20, windowSeconds: 60 * 10 }, identifier: { limit: 10, windowSeconds: 60 * 10 } },
+  "billing-portal": { ip: { limit: 30, windowSeconds: 60 * 10 }, identifier: { limit: 15, windowSeconds: 60 * 10 } },
+  "billing-verify": { ip: { limit: 30, windowSeconds: 60 * 10 }, identifier: { limit: 20, windowSeconds: 60 * 10 } },
 } as const;
 
 export type RateLimitedAction = keyof typeof RATE_LIMIT_POLICIES;

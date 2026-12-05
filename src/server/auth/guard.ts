@@ -61,12 +61,17 @@ export async function throwUnlessSurfaceReady(
   surface: DigitalSurface,
 ): Promise<void> {
   const readiness = await getDigitalReadiness();
-  // Ready (and not launch-disabled): the surface may serve — return.
-  if (readiness.ready && !readiness.launchDisabled) {
+  // Cloud-only billing/webhook surfaces must never serve outside cloud mode,
+  // even when self-host digital readiness is otherwise true (FR-26/AC-12).
+  const cloudOnlyBlocked =
+    (surface === "billing" || surface === "webhook") &&
+    readiness.mode !== "cloud";
+  // Ready (and not launch-disabled, and allowed in this mode): return.
+  if (readiness.ready && !readiness.launchDisabled && !cloudOnlyBlocked) {
     return;
   }
-  // Not ready or launch-disabled: the exact gate response the #22 nitro
-  // handler served (503 naming the failure, or the intentional 404).
+  // Not ready, launch-disabled, or cloud-only in self-host/unknown mode:
+  // send the exact gate response (503 naming the failure, or 404).
   const { status, body } = gateResponseFor(surface, readiness);
   throw new Response(JSON.stringify(body), {
     status,

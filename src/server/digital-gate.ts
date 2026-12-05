@@ -15,7 +15,7 @@
 import type { DigitalReadiness } from "./readiness";
 import { getDigitalReadiness } from "./readiness";
 
-export type DigitalSurface = "app" | "auth" | "webhook";
+export type DigitalSurface = "app" | "auth" | "billing" | "webhook";
 
 export type GateResponse = {
   status: number;
@@ -40,9 +40,9 @@ export function gateResponseFor(
   }
 
   // Billing/webhook: never served in self-host (Stripe is cloud-only,
-  // ADR-002 §5) and never served without a known cloud mode.
+  // ADR-002 §5; FR-26) and never served without a known cloud mode.
   if (
-    surface === "webhook" &&
+    (surface === "webhook" || surface === "billing") &&
     (readiness.mode === "selfhost" || readiness.mode === null)
   ) {
     return {

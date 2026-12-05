@@ -143,9 +143,20 @@ function DashboardPage() {
         </div>
 
         {error && (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+          >
+            <span>{error}</span>
+            {!initial.ok && initial.error.code === "PAYMENT_REQUIRED" && (
+              <a
+                href="/app/billing"
+                className="font-semibold text-control-green underline underline-offset-2"
+              >
+                Go to Billing
+              </a>
+            )}
+          </div>
         )}
         {notice && (
           <p role="status" className="rounded-lg border border-[--color-active-line] bg-[--color-active-wash] px-3 py-2 text-sm text-[--color-active-green]">

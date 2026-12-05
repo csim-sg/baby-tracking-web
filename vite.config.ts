@@ -117,6 +117,18 @@ const digitalSecurityRouteRules: Record<
         ] as [string, { headers: Record<string, string> }],
     )
     .concat([
+      // /app/billing (issue #30): cloud-only subscription/checkout surface
+      // must never be cached by proxies or browsers (carries account status
+      // and checkout return handling).
+      [
+        "/app/billing",
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            ...digitalSecurityHeaders,
+          },
+        },
+      ],
       // /marketing/** (issue #53): the renderer does not forward SSR-set
       // headers, so the login-free withdrawal documents carry no-store +
       // no-referrer (plus nosniff/DENY) as static route rules. The token

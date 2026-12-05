@@ -2,11 +2,34 @@
 // guardrails, and self-host 404 isolation (issue #30; AC-09, AC-10, AC-11,
 // AC-12; FR-26, FR-28, FR-29, FR-32, FR-34, FR-38). Pure — no database, no
 // external Stripe calls.
+//
+// The service's structured log lines (issue #33) are captured from the sink:
+// a plan-Price refusal is one `billing.plan_rejected` record, and a refusal
+// of any kind writes no hosted-session event.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type {
+  BillingStripeGateway,
+  PlanPriceProblem,
+} from "../../src/server/billing/checkout-portal";
+import { FAILED_RENEWAL_GRACE_MS } from "../../src/server/billing/access-mapping";
+import { CLOUD_PLAN_PRICE } from "../../src/server/billing/plan-contract";
 import {
+  resetLogSink,
+  setLogSink,
+} from "../../src/server/observability/logger";
+import { gateResponseFor } from "../../src/server/digital-gate";
+import { computeReadiness } from "../../src/server/readiness";
+import { parseRuntimeConfig } from "../../src/server/runtime-config";
+import type { SubscriptionMirrorRow } from "../../src/server/billing/subscription-service";
+
+// The billing service loads the billing clock, whose `billing_clock.*` boot
+// event fires on import — before any hook runs. A sink has to be in place
+// first, or that one line goes to the real stdout.
+setLogSink(() => {});
+const {
   ALLOWED_BILLING_RETURN_PATHS,
   buildCheckoutSessionParams,
   checkPlanPrice,
@@ -23,19 +46,29 @@ import {
   validateVerifyCheckoutInput,
   verifyCheckoutReturnForUser,
   verifyCheckoutSessionOwnership,
-  type BillingStripeGateway,
-  type PlanPriceProblem,
-} from "../../src/server/billing/checkout-portal";
-import { FAILED_RENEWAL_GRACE_MS } from "../../src/server/billing/access-mapping";
-import { CLOUD_PLAN_PRICE } from "../../src/server/billing/plan-contract";
-import { gateResponseFor } from "../../src/server/digital-gate";
-import { computeReadiness } from "../../src/server/readiness";
-import { parseRuntimeConfig } from "../../src/server/runtime-config";
-import type { SubscriptionMirrorRow } from "../../src/server/billing/subscription-service";
+} = await import("../../src/server/billing/checkout-portal");
 
 const savedEnv = { ...process.env };
 
 const PLAN_PRICE_ID = "price_test_monthly_sgd5";
+
+/** The fixed keys every structured record starts from, in order. */
+const BASE_KEYS = [
+  "timestamp",
+  "level",
+  "event",
+  "request_id",
+  "mode",
+  "route_template",
+  "method",
+  "status",
+  "duration_ms",
+];
+
+/** Every structured line the service writes, exactly as written. */
+let lines: string[];
+const records = () =>
+  lines.map((line) => JSON.parse(line) as Record<string, unknown>);
 
 /** A Stripe Price object exactly matching the plan contract. */
 function matchingPrice(): Record<string, unknown> {
@@ -119,7 +152,15 @@ const NON_PLAN_PRICES: ReadonlyArray<[PlanPriceProblem, string, unknown]> = [
   ],
 ];
 
+beforeEach(() => {
+  lines = [];
+  setLogSink((line) => {
+    lines.push(line);
+  });
+});
+
 afterEach(() => {
+  resetLogSink();
   for (const key of Object.keys(process.env)) {
     if (!(key in savedEnv)) {
       delete process.env[key];
@@ -392,6 +433,20 @@ describe("billing.checkout plan gate — fail closed before any Checkout session
     },
   };
 
+  /** The one line a refused plan Price writes: the base keys, then the reason. */
+  const planRejected = (problem: PlanPriceProblem) => ({
+    timestamp: expect.any(String),
+    level: "error",
+    event: "billing.plan_rejected",
+    request_id: null,
+    mode: "cloud",
+    route_template: null,
+    method: null,
+    status: null,
+    duration_ms: null,
+    problem,
+  });
+
   /** A Stripe gateway serving `price` (or throwing `retrievalError`). */
   function gatewayServing(price: unknown, retrievalError?: Error) {
     const createCheckoutSession = vi.fn(async () => ({
@@ -426,8 +481,7 @@ describe("billing.checkout plan gate — fail closed before any Checkout session
 
   it.each(NON_PLAN_PRICES)(
     "creates no Checkout session for a Price that is %s (%s)",
-    async (_problem, _label, price) => {
-      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    async (problem, _label, price) => {
       const { gateway, createCheckoutSession, retrievePrice } =
         gatewayServing(price);
 
@@ -438,9 +492,109 @@ describe("billing.checkout plan gate — fail closed before any Checkout session
       expect(result).toEqual(notConfigured);
       expect(retrievePrice).toHaveBeenCalledWith(PLAN_PRICE_ID);
       expect(createCheckoutSession).not.toHaveBeenCalled();
-      errorLog.mockRestore();
+      // The refusal is one structured line naming the problem — and no
+      // hosted-session event, because no session was created.
+      expect(records()).toEqual([planRejected(problem)]);
     },
   );
+
+  it("writes no hosted-session event on a refusal: mode, email, input, configuration or plan (issue #33)", async () => {
+    // Every refusal below happens before any account lookup, so none can
+    // reach the database that is not there (port 1) — and none may count as
+    // a session the user was handed.
+    const { gateway: plan } = gatewayServing(matchingPrice());
+    const { gateway: archived } = gatewayServing({
+      ...matchingPrice(),
+      active: false,
+    });
+    const { gateway: unreachable } = gatewayServing(
+      matchingPrice(),
+      new Error("stripe timeout"),
+    );
+    const unverified = { ...planUser, emailVerified: false };
+    const codes: string[] = [];
+    const refused = (result: { ok: boolean; error?: { code?: string } }) => {
+      expect(result.ok).toBe(false);
+      codes.push(result.error?.code ?? "");
+    };
+
+    // An unknown mode: refused before Stripe or the database is read.
+    delete process.env.DEPLOYMENT_MODE;
+    refused(
+      await createCheckoutSessionForUser(planUser, {}, { gateway: plan }),
+    );
+    refused(await createPortalSessionForUser(planUser, {}, { gateway: plan }));
+    process.env.DEPLOYMENT_MODE = "cloud";
+
+    // An unverified email.
+    refused(
+      await createCheckoutSessionForUser(unverified, {}, { gateway: plan }),
+    );
+    refused(
+      await createPortalSessionForUser(unverified, {}, { gateway: plan }),
+    );
+
+    // Forged input.
+    refused(
+      await createCheckoutSessionForUser(
+        planUser,
+        { priceId: "price_forged_1cent" },
+        { gateway: plan },
+      ),
+    );
+    refused(
+      await createPortalSessionForUser(
+        planUser,
+        { customer: "cus_victim" },
+        { gateway: plan },
+      ),
+    );
+
+    // No configured Price, then no APP_URL.
+    delete process.env.STRIPE_PRICE_ID;
+    refused(
+      await createCheckoutSessionForUser(planUser, {}, { gateway: plan }),
+    );
+    process.env.STRIPE_PRICE_ID = PLAN_PRICE_ID;
+    delete process.env.APP_URL;
+    refused(
+      await createCheckoutSessionForUser(planUser, {}, { gateway: plan }),
+    );
+    refused(await createPortalSessionForUser(planUser, {}, { gateway: plan }));
+    process.env.APP_URL = "https://toddlebook.example";
+
+    // A Price that is not the plan, then one Stripe could not return.
+    refused(
+      await createCheckoutSessionForUser(planUser, {}, { gateway: archived }),
+    );
+    refused(
+      await createCheckoutSessionForUser(
+        planUser,
+        {},
+        { gateway: unreachable },
+      ),
+    );
+
+    expect(codes).toEqual([
+      "NOT_FOUND",
+      "NOT_FOUND",
+      "FORBIDDEN",
+      "FORBIDDEN",
+      "VALIDATION",
+      "VALIDATION",
+      "DEPENDENCY_UNAVAILABLE",
+      "DEPENDENCY_UNAVAILABLE",
+      "DEPENDENCY_UNAVAILABLE",
+      "DEPENDENCY_UNAVAILABLE",
+      "DEPENDENCY_UNAVAILABLE",
+    ]);
+    // The whole log of eleven refusals is the one plan rejection. A Price
+    // Stripe could not return is not a plan rejection: nothing was learned
+    // about the Price, so nothing is written.
+    expect(records()).toEqual([planRejected("inactive")]);
+    // No forged value reached the line.
+    expect(lines.join()).not.toMatch(/forged|cus_victim|stripe timeout/);
+  });
 
   it("creates no Checkout session and asks for a retry when the Price cannot be retrieved", async () => {
     const { gateway, createCheckoutSession } = gatewayServing(
@@ -484,7 +638,6 @@ describe("billing.checkout plan gate — fail closed before any Checkout session
   });
 
   it("records a refusal by problem name only — no Stripe identifier, value, or user (FR-38)", async () => {
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     const { gateway } = gatewayServing({
       ...matchingPrice(),
       currency: "usd",
@@ -492,15 +645,15 @@ describe("billing.checkout plan gate — fail closed before any Checkout session
     });
 
     await createCheckoutSessionForUser(planUser, {}, { gateway });
-    // Restoring the spy also clears its recorded calls, so read them first.
-    const lines = errorLog.mock.calls.map((call) => String(call[0]));
-    errorLog.mockRestore();
 
+    // One line, through the catalog: the nine base keys, then the reason.
     expect(lines).toHaveLength(1);
     const line = lines[0] as string;
+    expect(Object.keys(JSON.parse(line))).toEqual([...BASE_KEYS, "problem"]);
     expect(JSON.parse(line)).toMatchObject({
       level: "error",
       event: "billing.plan_rejected",
+      request_id: null,
       problem: "currency",
     });
     // No Stripe identifier of any kind, and neither the rejected terms nor

@@ -105,6 +105,10 @@ describe("route templates (labels are route templates, never raw paths)", () => 
   const cases: Array<[string, string]> = [
     ["/", "/"],
     ["/app", "/app"],
+    ["/app/billing", "/app/billing"],
+    ["/app/billing/extra", "other"],
+    ["/app/billingx", "other"],
+    ["/app/billing/", "other"],
     ["/app/settings", "/app/settings"],
     ["/app/settings/export", "/app/settings/export"],
     ["/app/settings/export/extra", "other"],
@@ -168,6 +172,7 @@ describe("route templates (labels are route templates, never raw paths)", () => 
       "/reset-password?token=Kq0zX9abcdefghijklmnopqrstuvwxyz",
       "/verify-email?email=alice.smith%40example.com",
       "/sign-in?return=%2Fapp%2Flogs%2F2026-12-04",
+      "/app/billing?checkout=success&session_id=Kq0zX9abcdefghijklmnopqrstuvwxyz",
       "/BabyAda/2026-12-04/alice.smith%40example.com/Kq0zX9abcdefghijklmnopqrstuvwxyz",
     ];
     for (const path of [...paths, ...hostile]) {

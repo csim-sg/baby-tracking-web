@@ -47,6 +47,22 @@
  *   exact local app paths (`/app/billing`, `/app/settings`, `/app`) anchored
  *   to server `APP_URL`, rejecting external/open-redirect URLs with VALIDATION.
  * - No Stripe identifiers leaked to client DTOs or logs (FR-38).
+ *
+ * Observability (issue #33; SPEC §Observability "Logs" and "Metrics"), all
+ * through the structured catalog and each inside the scope of the request
+ * that asked (the same `request_id` as its `http.request` line):
+ * - `billing.checkout_created` / `billing.portal_created`: the event name
+ *   alone, once per hosted session Stripe returned that this module accepted
+ *   and is returning to the caller. Never for a refusal — a mode, email,
+ *   input, configuration, plan, locked-account or duplicate-active refusal, a
+ *   Stripe error, or a URL the server rejected — and not for the Portal
+ *   session a duplicate-active refusal mints as a convenience, because that
+ *   request is answered as a refused Checkout. The two events carry no
+ *   field, so no session, customer, subscription or price id, URL, return
+ *   path, address or user id has anywhere to land.
+ * - `billing.plan_rejected`: the configured Price is not the plan, with the
+ *   reason name only. #30 wrote this line by hand to the console; it is a
+ *   catalog event now, like every other line.
  */
 
 import { createHash } from "node:crypto";
@@ -62,6 +78,7 @@ import {
   validationError,
   type Envelope,
 } from "../envelope";
+import { logEvent } from "../observability/logger";
 import { readRuntimeConfig } from "../runtime-config";
 import {
   FAILED_RENEWAL_GRACE_MS,
@@ -344,7 +361,11 @@ export function verifyCheckoutSessionOwnership(
 
 /**
  * Why a Stripe Price is not the plan. A fixed reason name only — safe to log
- * because it is neither a value nor a Stripe identifier (FR-38).
+ * because it is neither a value nor a Stripe identifier (FR-38). It is the
+ * same set as the catalog's `PLAN_PRICE_PROBLEMS`
+ * (../observability/events.ts): the `billing.plan_rejected` event accepts
+ * only those tokens, so a reason added here without its token does not
+ * compile where it is logged (`rejectUnlessPlanPrice`).
  */
 export type PlanPriceProblem =
   /** Not a Price object for the requested ID, or a required part is absent. */
@@ -738,22 +759,6 @@ export async function getBillingStatusForUser(
 }
 
 /**
- * Operator-visible trace of a refused plan Price, shaped like the
- * `account.deleted` event: the problem name only — never a value, a user, or
- * a Stripe identifier (FR-38).
- */
-function logRejectedPlanPrice(problem: PlanPriceProblem): void {
-  console.error(
-    JSON.stringify({
-      timestamp: new Date().toISOString(),
-      level: "error",
-      event: "billing.plan_rejected",
-      problem,
-    }),
-  );
-}
-
-/**
  * FR-28/FR-34 plan gate: retrieves the configured Price from Stripe and
  * returns an error envelope unless it IS the advertised plan. Callers MUST
  * NOT create a Checkout session when an envelope is returned. A Price that
@@ -762,6 +767,10 @@ function logRejectedPlanPrice(problem: PlanPriceProblem): void {
  *
  * The retrieval is deliberately not cached: every Checkout attempt is judged
  * against the Price as Stripe holds it at that moment.
+ *
+ * A Price that is not the plan is one `billing.plan_rejected` event, carrying
+ * the reason name only. A Price that could not be retrieved is not a plan
+ * rejection and writes no event — nothing was learned about the Price.
  */
 export async function rejectUnlessPlanPrice(
   gateway: BillingStripeGateway,
@@ -777,7 +786,7 @@ export async function rejectUnlessPlanPrice(
   }
   const check = checkPlanPrice(rawPrice, priceId);
   if (!check.ok) {
-    logRejectedPlanPrice(check.problem);
+    logEvent("billing.plan_rejected", { problem: check.problem });
     return unavailableError("Billing is not configured right now.");
   }
   return null;
@@ -862,6 +871,11 @@ export async function createCheckoutSessionForUser(
 
   // FR-32/AC-09/AC-11: an active, trialing, or past_due subscriber MUST NOT
   // create a second subscription — reject Checkout and route to Portal.
+  // The Portal session minted here is a convenience inside a request that is
+  // answered as a refused Checkout, and may fail silently. It deliberately
+  // writes no `billing.portal_created`: that event counts Portal sessions
+  // the user asked for and was handed, and both operations share one route
+  // template, so the event name is the only thing telling them apart.
   if (mirror && DUPLICATE_BLOCKED_STATUSES.has(mirror.status)) {
     let portalUrl: string | undefined;
     try {
@@ -896,6 +910,8 @@ export async function createCheckoutSessionForUser(
         "Checkout could not be started right now. Try again in a moment.",
       );
     }
+    // Stripe returned a hosted session this module is handing to the user.
+    logEvent("billing.checkout_created", {});
     return { ok: true, data: { url: created.url } };
   } catch {
     return unavailableError(
@@ -966,6 +982,8 @@ export async function createPortalSessionForUser(
         "The Billing Portal could not be opened right now. Try again in a moment.",
       );
     }
+    // Stripe returned a hosted session this module is handing to the user.
+    logEvent("billing.portal_created", {});
     return { ok: true, data: { url: portal.url } };
   } catch {
     return unavailableError(

@@ -91,6 +91,25 @@ with the request fields as they are inside a request:
 The last line is written by `npm run migrate`, not by the server; the mode
 label there reflects whatever `DEPLOYMENT_MODE` the shell has.
 
+The hosted-billing events, as the Checkout and Portal services wrote them in
+the integration suite (`tests/integration/billing-checkout-portal.test.ts`,
+against the mock Stripe API). The first line was written inside a request
+scope opened around the call — what the middleware does for every request in
+production — the other two by direct service calls, which run in none:
+
+```json
+{"timestamp":"…","level":"info","event":"billing.checkout_created","request_id":"0f8a9b3c-…","mode":"cloud","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null}
+{"timestamp":"…","level":"info","event":"billing.portal_created","request_id":null,"mode":"cloud","route_template":null,"method":null,"status":null,"duration_ms":null}
+{"timestamp":"…","level":"error","event":"billing.plan_rejected","request_id":null,"mode":"cloud","route_template":null,"method":null,"status":null,"duration_ms":null,"problem":"currency"}
+```
+
+`billing.checkout_created` and `billing.portal_created` are the event name
+alone — the base keys, and no field of their own — so a session, customer,
+subscription or price id, the hosted URL, a return path, an address or a user
+id has nowhere to land. They are written once per hosted session that Stripe
+returned, the server accepted and is handing to the user; a refused attempt
+writes none. These lines were not captured from a built server (see Limits).
+
 If assembling a record throws, the logger writes one fixed
 `log.serialization_failed` line instead of crashing the request.
 
@@ -124,6 +143,9 @@ middleware runs, so they get neither the header nor an `http.request` line.
 | `auth.library_log` | the library's own | `code` | Better Auth, through `library-log.ts` | — |
 | `billing.webhook_processed` | info | `event_id`, `event_type`, `outcome` | the webhook handler, after durable processing | webhook successes |
 | `billing.webhook_failed` | warn / error | `reason`, then `event_id` and `event_type` once the signature verified | the webhook handler | webhook failures |
+| `billing.checkout_created` | info | — | the Checkout service (`checkout-portal.ts`), once Stripe returned a hosted session the server accepted and is handing to the user | Checkout sessions created |
+| `billing.portal_created` | info | — | the Billing Portal service, on the same terms | Billing Portal sessions created |
+| `billing.plan_rejected` | error | `problem` | the Checkout plan gate, when the configured Price is not the advertised plan | plan Price refusals |
 | `entitlement.denied` | warn | `surface`, `access` | the entitlement boundary | entitlement denials |
 | `export.created` | info | — | the export handler, on a 200 | exports |
 | `export.too_large` | warn | — | the export handler, on a 413 | — |
@@ -135,17 +157,22 @@ middleware runs, so they get neither the header nor an `http.request` line.
 | `log.serialization_failed` | error | — | the logger's last resort | — |
 
 Reserved names with no emitter yet, so a later slice cannot invent a
-variant: `billing.checkout_created` and `billing.portal_created` (#30),
-`backup.completed` and `backup.failed` (the backup work owned by
-#37/#38/#39/#42 — no backup code exists in the repository).
+variant: `backup.completed` and `backup.failed`. There is no backup job to
+emit them; who owns each backup signal, and through what it reaches the
+operator, is the table under *Metrics*.
 
 The wiring is guarded, not assumed: each of the thirteen event names SPEC
-§Logs enumerates is either emitted through `logEvent` somewhere under `src/`
-or in an operator command, or is on that reserved list
-(`tests/unit/observability-boundaries.test.ts`). The guard exists because
+§Logs enumerates is emitted through `logEvent` somewhere under `src/` or in
+an operator command, or is on that reserved list
+(`tests/unit/observability-boundaries.test.ts`). `billing.checkout_created`
+and `billing.portal_created` were the last two to leave it, when #33 wired
+them to #30's merged Checkout and Portal services — from that one service
+and nowhere else, which the same guard pins. The guard exists because
 #31 merged with its `account.deleted` line written by hand to the console —
 outside the catalog, without a request id, and with a field of its own — and
-nothing noticed until the console guard met it at the rebase.
+nothing noticed until the console guard met it at the rebase. #30's plan
+refusal was written by hand the same way (`billing.plan_rejected` through
+`console.error`); it is a catalog event now, like every other line.
 
 What selected fields mean:
 
@@ -156,6 +183,10 @@ What selected fields mean:
   outcomes Stripe retries, error).
 - `outcome` of `billing.webhook_processed`: short data-free tokens
   (`applied`, `paid`, `payment_failed`, `ignored`, `duplicate`, …).
+- `problem` of `billing.plan_rejected`: `malformed`, `missing`, `inactive`,
+  `not_recurring`, `currency`, `unit_amount`, `interval`, `interval_count`,
+  `quantity_transform` — the reason the configured Price is not the plan,
+  never the Price id or the rejected term.
 - `surface` / `access` of `entitlement.denied`: `sign_in`, `app`, `care`,
   `settings` / `billing_only`, `locked`.
 - `code` of `migration.failed`: `DATABASE_URL_NOT_SET`, `NO_MIGRATION_FILES`,
@@ -248,22 +279,69 @@ inside the server: it writes no such line, and reports what it deleted as
 could not tell one purged account from another, so one per account would
 only repeat that count — up to a thousand times a batch.
 
-Operational signals:
+**Checkout sessions created** is the counter SPEC §Metrics names. It is the
+number of `billing.checkout_created` lines, grouped by `mode`:
 
-- Database reachability: `readiness.changed` names the failed checks
-  (`database`, `auth`, …); `/readyz` answers 503 while any is failing.
-- Migration version: `migration.completed` carries `latest`, the newest
-  applied migration file.
-- Database size and connection count are not sampled by the application (#33
-  adds no query and no timer). They are operator-owned, from the database:
+```sh
+docker compose logs toddlebook 2>&1 | grep '^{' \
+  | jq -s '[.[] | select(.event=="billing.checkout_created")] | group_by(.mode) | map({mode: .[0].mode, checkout_sessions_created: length})'
+```
 
-  ```sql
-  SELECT pg_database_size(current_database());
-  SELECT count(*) FROM pg_stat_activity WHERE datname = current_database();
-  ```
+What one line counts: a hosted Checkout session that Stripe returned, the
+server accepted — its URL is on Stripe's hosted Checkout origin — and handed
+to the user (`ok: true`). Not an attempt. A refusal writes no line: an
+unknown or self-host mode, an unverified email, invalid input, a missing
+`STRIPE_PRICE_ID` or `APP_URL`, a locked account, the duplicate-active
+`CONFLICT`, a Stripe error, or a URL the server rejected. A configured Price
+that is not the advertised plan is counted apart, as `billing.plan_rejected`
+by `problem`. Nor does the Portal session a duplicate-active `CONFLICT`
+carries as a convenience count as `billing.portal_created`: that request was
+a refused Checkout, and both operations share `route_template
+"/_serverFn/$id"`, so the event name is the only thing that tells them apart.
 
-- Backup success: the `backup.completed` / `backup.failed` names are
-  reserved; there is no backup job to emit them yet.
+The labels to group by are `mode` and `route_template`: `status_class` is
+`null` on these lines — only `http.request` owns it — and the request's own
+outcome is on its `http.request` line, found by the same `request_id`.
+`billing.portal_created` counts Billing Portal sessions the same way. No
+timer, metrics endpoint or extra database query stands behind either
+counter; a direct service call (a test, a future operator tool) writes the
+line with `request_id: null`.
+
+### Operational signals: source and owner
+
+SPEC §Metrics asks for database size, connection count, migration version
+and backup success to be tracked as operational signals; §Alerts lets a
+threshold be configured or explicitly recorded as operator-owned (AC-16);
+FR-42 makes self-host backup scheduling, storage and retention the
+operator's. #33 ships the two the application already computes and writes
+down the rest. It samples nothing, starts no job and delivers no alert; each
+signal below names where it comes from and who is accountable for it.
+
+| Signal | Source | Accountable owner | Delivered by |
+|---|---|---|---|
+| DB reachability | `/readyz` `database` check + `readiness.changed` | operator | #33 (shipped) |
+| Migration version | `migration.completed.latest` from `npm run migrate` | operator/deployer | #33 (shipped) |
+| DB size | operator SQL `pg_database_size(current_database())` against the volume's capacity | operator | #33 documents; the app samples nothing |
+| Connection count | operator SQL `count(*) FROM pg_stat_activity WHERE datname = current_database()` | operator | #33 documents; the app samples nothing |
+| Cloud backup success/failure | the managed provider's backup status/monitoring — daily managed backups for the ≤ 24 h RPO, and the weekly backups stored in Singapore for 14 days (TR-06, FR-37). Not an app emitter; if #38 adds an app-side attestation it must use the catalog names `backup.completed` / `backup.failed` | #38 (source/delivery); operator (alert) | #38 |
+| Self-host backup success/failure | the operator's `pg_dump` job and the documented backup/restore commands (FR-42); an operator-run wrapper may emit the catalog `backup.*` names | self-host operator (FR-42); #37 delivers the docs and tooling | #37 |
+| Restore / RPO / RTO evidence | a recorded drill: restore a backup into a separate database, verify row counts and a sample log, measure the restore (TR-06, AC-15) | #42; evidence exists before charging | #42 |
+| "No successful backup in 26 hours" | provider monitoring (cloud) / the operator's job (self-host), evaluated by the operator | operator | #38 / #37 are the source; the threshold is recorded here |
+
+What the two shipped signals say: `readiness.changed` names the failed
+checks (`database`, `auth`, …) and `/readyz` answers 503 while any is
+failing; `migration.completed` carries `latest`, the newest applied
+migration file.
+
+The two operator queries:
+
+```sql
+SELECT pg_database_size(current_database());
+SELECT count(*) FROM pg_stat_activity WHERE datname = current_database();
+```
+
+How the daily and the weekly cloud backups relate, and the runbook that
+acts on them, are #39's (GOV-001 and the cloud operations runbook).
 
 ## Alerts
 
@@ -280,7 +358,7 @@ application, and must not include care data.
 | `/readyz` failing on two consecutive checks | `/readyz` 503; the change is also one `readiness.changed` line | operator |
 | 5xx rate above 5% over 10 minutes with at least 20 requests | `http.request` with `status_class == "5xx"` over all `http.request` lines in the window | operator |
 | more than 3 webhook failures in 15 minutes | `billing.webhook_failed` lines in the window | operator |
-| no successful backup in 26 hours | `backup.completed` — reserved, not emitted until the backup work exists | operator |
+| no successful backup in 26 hours | the backup source's own success signal — the provider's monitoring (cloud), the operator's job (self-host); `backup.completed` is reserved and not emitted until an app-side attestation exists | operator |
 | database storage above 80% | `pg_database_size` against the volume's capacity — operator-owned query | operator |
 
 Evaluation note recorded by #33 (an interpretation, not a new threshold):
@@ -380,23 +458,42 @@ as the operator typed it — input at a local shell, not a server line.
   the module the billing clock sits behind without a sink installed first —
   test-run noise only (it was #29's `[billing-clock]` console line before
   #33 made it an event).
+- `billing.checkout_created`, `billing.portal_created` and
+  `billing.plan_rejected` are proven at the service layer
+  (`tests/unit/billing-checkout-portal.test.ts`, and
+  `tests/integration/billing-checkout-portal.test.ts` against the mock
+  Stripe API), with the request scope opened around the call. They are not
+  captured from a built server: there is no cloud + Stripe smoke scenario,
+  and #30's `scripts/e2e/billing-ui.mjs` neither spawns nor captures the
+  server. That a server function's event carries its request's id is
+  pinned generically by `tests/unit/request-log-middleware.test.ts`, on a
+  real h3 application — the service reads the scope the middleware opens
+  and is passed nothing.
 - Log volume and retention on stdout are the operator's (the container
   runtime's log driver).
 
 ## Handoffs
 
-- #30 (billing UI): emit `billing.checkout_created` and
-  `billing.portal_created` — the names and specs are already in the catalog.
+- #30 (billing UI, merged): `billing.checkout_created` and
+  `billing.portal_created` are emitted by its Checkout and Portal service,
+  and its plan-Price refusal goes through the catalog as
+  `billing.plan_rejected` (it had a line written by hand to `console.error`).
+  Nothing in #30 needs to change for these.
 - #31: the user-initiated deletion flow now emits `account.deleted` through
   the catalog (it had a line written by hand to the console). The purge
   command's output is left exactly as #31 pinned it — one record.
-- #37/#38/#39/#42 (self-host packaging, backups): emit `backup.completed` /
-  `backup.failed`, and decide where the backup alert is evaluated. The purge
-  command (#31) is shipped by a `COPY` per source file in the `Dockerfile`,
-  and CI only builds that image — nothing runs the command in it, so one
-  added import would break it silently. Its import closure equals that list
-  today (eight files); a DB-less guard comparing the two, or running the
-  command once in the built image, would close that.
+- #37 (self-host packaging and operator docs), #38 (cloud deployment) and
+  #39 (GOV-001 and the runbook): the `backup.completed` / `backup.failed`
+  names stay reserved until one of them has something to attest. The source
+  and the accountable owner of each backup signal are in the table under
+  Metrics; where the backup alert is evaluated is the operator's, recorded
+  there too. #39 also reconciles the daily managed backups with the weekly
+  backups kept 14 days (TR-06).
+  The purge command (#31) is shipped by a `COPY` per source file in the
+  `Dockerfile`, and CI only builds that image — nothing runs the command in
+  it, so one added import would break it silently. Its import closure equals
+  that list today (eight files); a DB-less guard comparing the two, or
+  running the command once in the built image, would close that.
 - Observed while reading the paths above, for the slices that own them and
   not changed here:
   - #31 (test isolation): `tests/integration/account-retention.test.ts`
@@ -406,11 +503,12 @@ as the operator typed it — input at a local shell, not a server line.
     failing instant, its `selected` held six accounts #29's billing suite had
     locked seconds earlier (`sub_dup`, `sub_grace`, `sub_period`,
     `sub_concdup`, `sub_signinlocked`, `sub_atomic`); and its whole-table
-    delete removes theirs mid-test. Main's ten suites happen not to overlap;
-    this suite's eleventh worker shifts the timing and they do — with this
-    suite exactly as first committed the parallel run fails 3 of 3, on none
-    of its rows. It passes alone on a database of its own. Until those counts
-    and deletes are scoped to its own accounts, run it on one (see Tests).
+    delete removes theirs mid-test. Main's ten suites at the time (#30's was
+    not merged yet) happened not to overlap; this suite's eleventh worker
+    shifted the timing and they did — with this suite exactly as first
+    committed the parallel run fails 3 of 3, on none of its rows. It passes
+    alone on a database of its own. Until those counts and deletes are scoped
+    to its own accounts, run it on one (see Tests).
   - #35 (test tooling): `tests/integration/billing.test.ts` installs two
     triggers on `stripe_event` with no row filter
     (`insertEventFailureTrigger`, `insertEventCompletionFailureTrigger`), so
@@ -438,8 +536,12 @@ as the operator typed it — input at a local shell, not a server line.
   `observability-emitters.test.ts` also drives both of #31's deletion flows
   through the real transaction shape against a scripted pool; the
   `observability-boundaries.test.ts` guards additionally pin that every SPEC
-  event name is wired and that care services import no logging, billing or
-  mode module.
+  event name is wired, that the hosted-billing events have exactly one
+  emitter, and that care services import no logging, billing or mode module.
+  #30's `tests/unit/billing-checkout-portal.test.ts` captures the service's
+  lines from the sink: one `billing.plan_rejected` per refused Price, the
+  problem name only, and no hosted-session event on any refusal that
+  precedes the account lookup.
 - Against a disposable PostgreSQL 16 (`TEST_DATABASE_URL`):
   `tests/integration/observability.test.ts` drives the real auth library,
   the signed webhook endpoint, the entitlement boundary, the export endpoint,
@@ -453,7 +555,18 @@ as the operator typed it — input at a local shell, not a server line.
   its own failure test, and a delivery landing in that window fails
   transiently by design. Scoping that trigger to its own event ids, as this
   suite does, would remove the interference at its source.
-  Run the integration suite as two groups (see Handoffs for why): the ten
+  #30's `tests/integration/billing-checkout-portal.test.ts` (the real Stripe
+  SDK against a mock Stripe API) captures the lines of its flows the same
+  way: exactly one `billing.checkout_created` / `billing.portal_created` per
+  session handed over — the first inside a request scope, carrying its
+  `request_id`, `route_template` and `method` — and none on any refusal: an
+  unknown or self-host mode, an unverified email, invalid input, a missing
+  `STRIPE_PRICE_ID` or `APP_URL`, a plan rejection, a locked account, the
+  duplicate-active `CONFLICT` (whose convenience Portal session included), a
+  Stripe error, or a URL the server rejected. After every test in that file
+  the whole capture is swept for a Stripe identifier, an address, an account
+  id and a hosted URL.
+  Run the integration suite as two groups (see Handoffs for why): the eleven
   suites other than #31's in parallel on one database, and #31's on a
   database of its own.
 - Built server: `npm run build`, then

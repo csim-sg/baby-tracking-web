@@ -210,6 +210,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
   const ROUTES = [
     "/",
     "/app",
+    "/app/billing",
     "/app/settings",
     "/app/logs",
     "/app/logs/2019-07-15",
@@ -381,10 +382,12 @@ describe("every event SPEC §Logs names is wired", () => {
     "migration.failed",
   ];
 
-  /** Names in the catalog whose emitters belong to a slice not yet merged. */
+  /**
+   * Names in the catalog whose emitters belong to a slice not yet merged.
+   * `billing.checkout_created` and `billing.portal_created` left this list
+   * when #33 wired them to #30's merged Checkout and Portal services.
+   */
   const RESERVED: Record<string, string> = {
-    "billing.checkout_created": "#30",
-    "billing.portal_created": "#30",
     "backup.completed": "#37/#38/#39/#42",
     "backup.failed": "#37/#38/#39/#42",
   };
@@ -426,4 +429,20 @@ describe("every event SPEC §Logs names is wired", () => {
       expect(emittersOf(name), `${name} is reserved to ${owner}`).toEqual([]);
     }
   });
+
+  it.each([
+    "billing.checkout_created",
+    "billing.portal_created",
+    "billing.plan_rejected",
+  ])(
+    "%s is emitted from the billing service, and from nowhere else",
+    (name) => {
+      // One service owns a hosted session from the Stripe call to the URL the
+      // caller receives. A second emitter — the server-function boundary, a
+      // page — would count the same session twice, or count one never handed over.
+      expect(emittersOf(name)).toEqual([
+        "src/server/billing/checkout-portal.ts",
+      ]);
+    },
+  );
 });

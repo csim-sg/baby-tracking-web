@@ -32,6 +32,13 @@
  * - Webhook: event ID, event type and outcome ONLY (SPEC). Event id/type are
  *   logged only after the signature verified. Never the payload, customer,
  *   subscription, card or email.
+ * - Hosted Checkout and Billing Portal: the event NAME alone, written once
+ *   per hosted session Stripe returned and the server is handing to the
+ *   user. Never a session, customer, subscription or price id, a URL, a
+ *   return path or a user id — the records have no field for any of them. A
+ *   refused attempt writes no session event; a configured Price that is not
+ *   the advertised plan writes `billing.plan_rejected` with a fixed reason
+ *   name instead.
  * - Requests: the route TEMPLATE (closed set — a raw path, id, date, query
  *   string or token never reaches a log), the method, the status.
  * - Deletion: the event NAME alone. `account.deleted` is written by #31's
@@ -46,8 +53,7 @@
  *   request's events, which is all an operator needs to investigate a report.
  *
  * Events with NO emitter yet (reserved names, so a later slice cannot invent
- * a variant): `billing.checkout_created` and `billing.portal_created`
- * (issue #30), `backup.completed` / `backup.failed` (the backup job owned by
+ * a variant): `backup.completed` / `backup.failed` (the backup work owned by
  * #37/#38/#39/#42 — no backup code exists in the repository yet).
  *
  * Pure module: imports a type only. Erasable TypeScript only — it is on the
@@ -71,6 +77,7 @@ export type StatusClass = "2xx" | "3xx" | "4xx" | "5xx" | "other";
 export const ROUTE_TEMPLATES = [
   "/",
   "/app",
+  "/app/billing",
   "/app/settings",
   "/app/settings/export",
   "/app/logs",
@@ -167,6 +174,25 @@ export const ENTITLEMENT_SURFACES = [
 /** The access kind the boundary refused for. */
 export const ENTITLEMENT_ACCESS = ["billing_only", "locked"] as const;
 
+/**
+ * Why the configured Stripe Price is not the advertised plan. A fixed reason
+ * name only — neither a value nor a Stripe identifier (FR-38). It is the set
+ * of `PlanPriceProblem` in src/server/billing/checkout-portal.ts: that type
+ * is what the emitter passes, so a reason the service can produce but this
+ * list lacks does not compile at the `logEvent` call.
+ */
+export const PLAN_PRICE_PROBLEMS = [
+  "malformed",
+  "missing",
+  "inactive",
+  "not_recurring",
+  "currency",
+  "unit_amount",
+  "interval",
+  "interval_count",
+  "quantity_transform",
+] as const;
+
 /** Stable failure codes of the one-shot migration command. */
 export const MIGRATION_FAILURE_CODES = [
   "DATABASE_URL_NOT_SET",
@@ -196,6 +222,7 @@ export type WebhookFailureReason = (typeof WEBHOOK_FAILURE_REASONS)[number];
 export type WebhookOutcomeToken = (typeof WEBHOOK_OUTCOMES)[number];
 export type EntitlementSurface = (typeof ENTITLEMENT_SURFACES)[number];
 export type EntitlementAccess = (typeof ENTITLEMENT_ACCESS)[number];
+export type PlanPriceProblemToken = (typeof PLAN_PRICE_PROBLEMS)[number];
 export type MigrationFailureCode = (typeof MIGRATION_FAILURE_CODES)[number];
 export type LibraryLogCode = (typeof LIBRARY_LOG_CODES)[number];
 export type DependencyNameToken = (typeof DEPENDENCY_NAMES)[number];
@@ -237,6 +264,11 @@ export interface LogEventFields {
    * own level (warn or error). The text and arguments are dropped.
    */
   "auth.library_log": { code: LibraryLogCode };
+  /**
+   * Written once per hosted session Stripe returned that the server accepted
+   * and is handing to the user — the event name is the whole record. Never
+   * for a refusal, a duplicate-active conflict or a URL the server rejected.
+   */
   "billing.checkout_created": Record<never, never>;
   "billing.portal_created": Record<never, never>;
   "billing.webhook_processed": {
@@ -249,6 +281,11 @@ export interface LogEventFields {
     event_id?: string;
     event_type?: string;
   };
+  /**
+   * The configured Price is not the advertised plan, so Checkout was refused
+   * before any session was created. `problem` is the reason name only.
+   */
+  "billing.plan_rejected": { problem: PlanPriceProblemToken };
   "entitlement.denied": {
     surface: EntitlementSurface;
     access: EntitlementAccess;
@@ -425,6 +462,11 @@ export const EVENT_SPECS = {
         rule: { kind: "shape", pattern: STRIPE_EVENT_TYPE },
       },
     },
+  },
+  "billing.plan_rejected": {
+    defaultLevel: "error",
+    levels: ["error"],
+    fields: { problem: enumRule(PLAN_PRICE_PROBLEMS) },
   },
   "entitlement.denied": {
     defaultLevel: "warn",

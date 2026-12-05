@@ -10,6 +10,7 @@ import {
   DEPENDENCY_NAMES,
   EVENT_SPECS,
   INVALID_FIELD,
+  PLAN_PRICE_PROBLEMS,
   ROUTE_TEMPLATES,
   validateEventFields,
   type FieldRule,
@@ -67,14 +68,11 @@ describe("event catalog", () => {
 
   it("reserves the names whose emitters belong to later slices", () => {
     // `account.deleted` left this list when #31's deletion flows landed and
-    // were wired to the catalog; which SPEC names are emitted where is
+    // were wired to the catalog; `billing.checkout_created` and
+    // `billing.portal_created` left it when #33 wired them to #30's merged
+    // Checkout and Portal services. Which SPEC names are emitted where is
     // guarded by tests/unit/observability-boundaries.test.ts.
-    for (const name of [
-      "billing.checkout_created",
-      "billing.portal_created",
-      "backup.completed",
-      "backup.failed",
-    ] as const) {
+    for (const name of ["backup.completed", "backup.failed"] as const) {
       expect(EVENT_SPECS, name).toHaveProperty(name);
     }
   });
@@ -109,6 +107,41 @@ describe("event catalog", () => {
     ] as const) {
       expect(Object.keys(EVENT_SPECS[name].fields), name).toEqual([]);
     }
+  });
+
+  it("the hosted-session events are info-only: one line per session the server hands to the user, and nothing else", () => {
+    for (const name of [
+      "billing.checkout_created",
+      "billing.portal_created",
+    ] as const) {
+      expect(EVENT_SPECS[name], name).toEqual({
+        defaultLevel: "info",
+        levels: ["info"],
+        fields: {},
+      });
+    }
+  });
+
+  it("a refused plan Price is error-only, with the reason name as its one field", () => {
+    expect(EVENT_SPECS["billing.plan_rejected"]).toEqual({
+      defaultLevel: "error",
+      levels: ["error"],
+      fields: { problem: { kind: "enum", values: PLAN_PRICE_PROBLEMS } },
+    });
+    // Exactly the reasons the billing service can report (`PlanPriceProblem`
+    // in src/server/billing/checkout-portal.ts), which it passes to
+    // `logEvent` — a token missing here fails that call to compile.
+    expect([...PLAN_PRICE_PROBLEMS]).toEqual([
+      "malformed",
+      "missing",
+      "inactive",
+      "not_recurring",
+      "currency",
+      "unit_amount",
+      "interval",
+      "interval_count",
+      "quantity_transform",
+    ]);
   });
 
   it("no event field can overwrite a record's base keys — except the four http.request owns", () => {
@@ -203,6 +236,30 @@ describe("validateEventFields", () => {
       expect(Object.values(out), String(typeof value)).toEqual(
         Array(5).fill(INVALID_FIELD),
       );
+    }
+  });
+
+  it("accepts a plan-rejection reason only from the fixed set — never a value or a Stripe identifier", () => {
+    const problem = (raw: unknown) =>
+      validateEventFields("billing.plan_rejected", { problem: raw }).problem;
+    for (const token of PLAN_PRICE_PROBLEMS) {
+      expect(problem(token), token).toBe(token);
+    }
+    for (const raw of [
+      "usd", // the rejected currency
+      "5000", // the rejected amount
+      "price_test_monthly_sgd5",
+      "cus_1Uh3ynFwXsRznfx",
+      "alice.smith@example.com",
+      "Currency", // a token in another case
+      "currency ",
+      "",
+      null,
+      undefined,
+      42,
+      { currency: "usd" },
+    ]) {
+      expect(problem(raw), String(raw)).toBe(INVALID_FIELD);
     }
   });
 
@@ -387,6 +444,7 @@ describe("validateEventFields", () => {
 
   it("only knows the closed route-template set", () => {
     expect(ROUTE_TEMPLATES).toContain("other");
+    expect(ROUTE_TEMPLATES).toContain("/app/billing");
     expect(ROUTE_TEMPLATES).not.toContain("/reset-password/*");
     const template = (route_template: unknown) =>
       validateEventFields("http.request", {

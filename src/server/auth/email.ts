@@ -21,31 +21,54 @@ export function looksLikeEmail(raw: string): boolean {
 }
 
 /**
- * Local-path allowlist for sign-in/verification return targets (ADR-002 §1
- * control 1; SPEC "Return paths … are allowlisted to local paths"). Only a
- * relative path starting with a single slash passes — no scheme, no
- * protocol-relative `//`, no backslash tricks.
+ * The fixed base of the parser-authoritative check below. Only its ORIGIN
+ * matters: a same-origin relative path can never resolve elsewhere against
+ * it, and `.invalid` can never be a real host.
  */
-export function isLocalReturnPath(raw: string): boolean {
+const RETURN_PATH_BASE = "http://return-path.invalid";
+
+/**
+ * Local-path allowlist for sign-in/verification return targets (ADR-002 §1
+ * control 1; SPEC "Return paths … are allowlisted to local paths"; issue
+ * #34 open-redirect hardening). Only a relative path starting with a single
+ * slash passes — no scheme, no protocol-relative `//`, no backslash tricks.
+ *
+ * Issue #34 closed a real bypass here: the URL parser strips TAB, CR and LF
+ * BEFORE parsing, so `/<TAB>/evil.example` passed a CR/LF-only check and
+ * then resolved to `//evil.example` — an off-origin navigation after a
+ * successful sign-in. The rules are now:
+ * - no ASCII control character (C0 or DEL) or space anywhere;
+ * - no backslash anywhere (a path separator for http(s) URLs);
+ * - and, parser-authoritatively, the value resolved exactly as the
+ *   navigation sink will resolve it must stay on the base origin.
+ */
+export function isLocalReturnPath(raw: unknown): boolean {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 512) {
     return false;
   }
-  if (!raw.startsWith("/")) {
+  // Exactly one leading slash: `//host` is scheme-relative and `/\host` is
+  // the same thing to a browser.
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
     return false;
   }
-  if (raw.startsWith("//") || raw.startsWith("/\\")) {
+  // A legitimate return path never carries a control character or a space.
+  if (/[\u0000-\u0020\u007f]/.test(raw)) {
     return false;
   }
-  if (/[\r\n]/.test(raw)) {
+  if (raw.includes("\\")) {
     return false;
   }
-  // Any embedded scheme (`/x?next=http://…` is a harmless query value, but a
-  // value that IS a full URL must not pass) — reject anything containing
-  // `://` or an absolute-looking `scheme:` prefix.
+  // A value that IS an absolute URL, or carries a scheme, is never a path
+  // (`/x?next=https://…` is a harmless query value only when it stays a
+  // path; anything containing `://` is rejected outright).
   if (raw.includes("://") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
     return false;
   }
-  return true;
+  try {
+    return new URL(raw, RETURN_PATH_BASE).origin === RETURN_PATH_BASE;
+  } catch {
+    return false;
+  }
 }
 
 /** The validated return path for a digital surface, or its default. */

@@ -57,16 +57,16 @@ export function requestOrigin(headerMap: Headers): string | null {
 }
 
 /**
- * True when the request origin is allowed for mutations against `env`'s
- * APP_URL. Missing/invalid origins are rejected (never trusted). The
+ * True when `origin` (as parsed by `requestOrigin`) is a member of the
+ * allowlist. Missing/invalid origins are rejected (never trusted). The
  * allowlist comparison is the control: browsers cannot forge `Origin`, and
  * `Host` may legitimately differ from the public origin behind proxies
- * (internal routing), so it is not cross-checked here.
+ * (internal routing), so it is not cross-checked here. Exported so the RPC
+ * boundary middleware (issue #34) applies the SAME rule before any handler.
  */
-export function originIsAllowed(
+export function originInAllowlist(
   origin: string | null,
-  _headerMap: Headers,
-  env: Record<string, string | undefined> = process.env,
+  allowed: readonly string[],
 ): boolean {
   if (origin === null) {
     return false;
@@ -77,8 +77,19 @@ export function originIsAllowed(
   } catch {
     return false;
   }
-  const allowed = allowedOrigins(env);
   return allowed.includes(parsed.origin);
+}
+
+/**
+ * True when the request origin is allowed for mutations against `env`'s
+ * APP_URL. Missing/invalid origins are rejected (never trusted).
+ */
+export function originIsAllowed(
+  origin: string | null,
+  _headerMap: Headers,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return originInAllowlist(origin, allowedOrigins(env));
 }
 
 /**

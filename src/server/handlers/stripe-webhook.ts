@@ -11,9 +11,12 @@
  * digital surface is not ready.
  *
  * NOT a server function: it has no session, no origin guard, and MUST NOT
- * inherit `guardMutation()`'s 64 KB body bound — signature verification
+ * inherit the server functions' 64 KB body bound — signature verification
  * reads the RAW body (Stripe signs the exact bytes). A modest 1 MB raw
- * bound remains as a memory/DoS guard; Stripe events are far smaller.
+ * bound remains as a memory/DoS guard; Stripe events are far smaller. Since
+ * issue #34 that bound is enforced at READ time (the raw stream is read
+ * under a hard cumulative cap; a declared over-length is rejected without
+ * reading), never after the body was buffered.
  *
  * Observability (FR-30/FR-38; issue #33): the structured logger writes one
  * `billing.webhook_processed` or `billing.webhook_failed` line per
@@ -29,6 +32,10 @@
  */
 import { defineEventHandler } from "nitro/h3";
 
+import {
+  declaredContentLength,
+  readBodyWithLimit,
+} from "../body-limit";
 import { gateResponseFor } from "../digital-gate";
 import { logEvent } from "../observability/logger";
 import { getDigitalReadiness } from "../readiness";
@@ -47,6 +54,8 @@ export const WEBHOOK_JSON_HEADERS: Record<string, string> = {
   "content-type": "application/json",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "DENY",
 };
 
 /** 405: POST only. Needs no readiness, database or Stripe. */
@@ -192,10 +201,42 @@ export async function handleStripeWebhookRequest(input: {
   }
 }
 
-export default defineEventHandler(async (event) =>
-  handleStripeWebhookRequest({
-    method: event.req.method ?? "GET",
-    headers: event.req.headers,
-    rawBody: await event.req.text(),
-  }),
-);
+export default defineEventHandler(async (event) => {
+  const method = event.req.method ?? "GET";
+  const headers = event.req.headers;
+  // Gate BEFORE reading the body (issue #34): a non-POST (405) and every
+  // non-serving state — self-host/unknown mode, launch-disabled, digital
+  // dependencies down — answer without consuming a byte, so the endpoint
+  // keeps its 404/503 contract whatever the caller sends.
+  const readiness = await getDigitalReadiness();
+  if (
+    method !== "POST" ||
+    !readiness.ready ||
+    readiness.launchDisabled ||
+    readiness.mode !== "cloud"
+  ) {
+    return handleStripeWebhookRequest({ method, headers, rawBody: "" });
+  }
+  // TR-12 bound at READ time: a declared length over the guard is rejected
+  // without reading; the raw stream is then read under a hard cumulative
+  // cap, so a chunked or under-declared body cannot be buffered wholesale
+  // before the handler's own check (the previous `event.req.text()` read
+  // everything first). Both refusals answer before the request core runs,
+  // so each writes the SAME failure event the core writes for its own
+  // 413 (issue #33): an over-cap delivery still counts for the
+  // webhook-failure alert.
+  if (declaredContentLength(headers) > MAX_WEBHOOK_BODY_BYTES) {
+    logEvent("billing.webhook_failed", { reason: "payload_too_large" });
+    return payloadTooLargeResponse();
+  }
+  const read = await readBodyWithLimit(event.req.body, MAX_WEBHOOK_BODY_BYTES);
+  if (!read.ok) {
+    logEvent("billing.webhook_failed", { reason: "payload_too_large" });
+    return payloadTooLargeResponse();
+  }
+  return handleStripeWebhookRequest({
+    method,
+    headers,
+    rawBody: new TextDecoder().decode(read.bytes),
+  });
+});

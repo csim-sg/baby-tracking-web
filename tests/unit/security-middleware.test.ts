@@ -1,0 +1,323 @@
+// Security regression tests for the RPC-boundary decision (issue #34;
+// TR-12 request-body bound; SPEC §Security "Non-GET server functions
+// require a same-origin request"; ADR-002 §1 control 1).
+//
+// `secureRpcRequest` is the pure decision the Nitro middleware
+// (src/server/handlers/security-middleware.ts) applies to every
+// `/_serverFn/**` request BEFORE the framework parses the body. The
+// framework reads the body before any validator or handler runs, so the
+// handler-level checks alone were never a boundary: measured on the #24–#29
+// build, a 70 KB declared body and an unbounded chunked body were both
+// parsed in full before the handler's 422. The wiring itself (statuses and
+// headers on the wire) is proven on the production build by
+// scripts/e2e/security.mjs.
+import { describe, expect, it } from "vitest";
+
+import {
+  isRpcPath,
+  RPC_PREFIX,
+  secureRpcRequest,
+} from "../../src/server/handlers/security-middleware";
+import { MAX_BODY_BYTES } from "../../src/server/body-limit";
+
+const APP = "https://toddlebook.example";
+
+const encoder = new TextEncoder();
+
+function headersOf(entries: Record<string, string>): Headers {
+  return new Headers(entries);
+}
+
+const SAME_ORIGIN = { origin: APP, "content-type": "application/json" };
+
+/** A body stream recording the chunks a consumer actually read (HWM 0: no
+ * pre-pull at construction, so an untouched body shows no pulls). */
+function bodyOf(chunks: number, chunkBytes = 8) {
+  const pulled: number[] = [];
+  const chunk = new Uint8Array(chunkBytes).fill(65);
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (pulled.length >= chunks) {
+          controller.close();
+          return;
+        }
+        pulled.push(pulled.length);
+        controller.enqueue(chunk);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, pulled };
+}
+
+const post = (entries: Record<string, string>) => ({
+  method: "POST",
+  headers: headersOf(entries),
+  allowedOrigins: [APP],
+});
+
+describe("isRpcPath", () => {
+  it("matches the server-function mount only", () => {
+    expect(RPC_PREFIX).toBe("/_serverFn/");
+    expect(isRpcPath("/_serverFn/abc")).toBe(true);
+    expect(isRpcPath("/_serverFn/")).toBe(true);
+    expect(isRpcPath("/")).toBe(false);
+    expect(isRpcPath("/app")).toBe(false);
+    expect(isRpcPath("/app/_serverFn/abc")).toBe(false);
+    expect(isRpcPath("/_serverFnX/abc")).toBe(false);
+    expect(isRpcPath("/api/_serverFn/abc")).toBe(false);
+    expect(isRpcPath("/_serverfn/abc")).toBe(false);
+  });
+});
+
+describe("secureRpcRequest — same-origin at the RPC boundary", () => {
+  it("passes the APP_URL origin", async () => {
+    const decision = await secureRpcRequest({
+      ...post({ origin: APP }),
+      body: null,
+    });
+    // A POST without a body passes with an empty bounded buffer.
+    expect(decision).toEqual({ kind: "pass", bytes: new Uint8Array(0) });
+  });
+
+  it("passes the Referer origin when Origin is absent", async () => {
+    const decision = await secureRpcRequest({
+      ...post({ referer: `${APP}/sign-in?return=%2Fapp` }),
+      body: null,
+    });
+    expect(decision.kind).toBe("pass");
+  });
+
+  it("rejects a foreign Origin with the typed 403 envelope", async () => {
+    for (const origin of [
+      "https://evil.example",
+      "https://toddlebook.example.evil.example",
+      "http://toddlebook.example",
+      "https://toddlebook.example:8443",
+      "null",
+    ]) {
+      const decision = await secureRpcRequest({
+        ...post({ origin }),
+        body: null,
+      });
+      expect(decision.kind, origin).toBe("reject");
+      if (decision.kind === "reject") {
+        expect(decision.response.status, origin).toBe(403);
+        const body = (await decision.response.json()) as {
+          ok: boolean;
+          error: { code: string; message: string };
+        };
+        expect(body.ok).toBe(false);
+        expect(body.error.code).toBe("FORBIDDEN");
+        // The rejection never echoes the rejected origin.
+        expect(JSON.stringify(body)).not.toContain(origin);
+      }
+    }
+  });
+
+  it("rejects a missing origin (never trusted)", async () => {
+    const decision = await secureRpcRequest({
+      ...post({}),
+      body: null,
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("rejects a foreign Referer", async () => {
+    const decision = await secureRpcRequest({
+      ...post({ referer: "https://evil.example/app" }),
+      body: null,
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("gives the browser's Sec-Fetch-Site the deciding vote (framework precedence)", async () => {
+    // same-origin alone is enough — a user agent that strips Referer still sends it.
+    expect(
+      (
+        await secureRpcRequest({
+          ...post({ "sec-fetch-site": "same-origin" }),
+          body: null,
+        })
+      ).kind,
+    ).toBe("pass");
+    expect(
+      (
+        await secureRpcRequest({
+          ...post({ "sec-fetch-site": "SAME-ORIGIN", origin: "https://evil.example" }),
+          body: null,
+        })
+      ).kind,
+    ).toBe("pass");
+    // Anything else is refused even with an otherwise allowed Origin.
+    for (const value of ["cross-site", "same-site", "none", "x", ""]) {
+      expect(
+        (
+          await secureRpcRequest({
+            ...post({ "sec-fetch-site": value, origin: APP }),
+            body: null,
+          })
+        ).kind,
+        JSON.stringify(value),
+      ).toBe("reject");
+    }
+  });
+
+  it("applies to READS too (a cross-site GET cannot ride the session)", async () => {
+    const decision = await secureRpcRequest({
+      method: "GET",
+      headers: headersOf({ origin: "https://evil.example" }),
+      body: null,
+      allowedOrigins: [APP],
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("leaves the origin decision to the framework when no APP_URL allowlist exists", async () => {
+    // A digital-disabled deployment must keep serving `/` and its
+    // render-flag server function (FR-01/FR-02).
+    const decision = await secureRpcRequest({
+      method: "GET",
+      headers: headersOf({ origin: "https://evil.example" }),
+      body: null,
+      allowedOrigins: [],
+    });
+    expect(decision).toEqual({ kind: "pass", bytes: null });
+  });
+});
+
+describe("secureRpcRequest — the body bound at read time", () => {
+  it("does not touch the body of GET/HEAD requests", async () => {
+    for (const method of ["GET", "HEAD", "OPTIONS"]) {
+      const { stream, pulled } = bodyOf(3);
+      const decision = await secureRpcRequest({
+        method,
+        headers: headersOf({ origin: APP }),
+        body: stream,
+        allowedOrigins: [APP],
+      });
+      expect(decision, method).toEqual({ kind: "pass", bytes: null });
+      expect(pulled, method).toEqual([]);
+    }
+  });
+
+  it("rejects a declared over-cap length with 422 WITHOUT reading a byte", async () => {
+    const { stream, pulled } = bodyOf(1);
+    const decision = await secureRpcRequest({
+      ...post({ ...SAME_ORIGIN, "content-length": String(MAX_BODY_BYTES + 1) }),
+      body: stream,
+    });
+    expect(decision.kind).toBe("reject");
+    expect(pulled).toEqual([]);
+    if (decision.kind === "reject") {
+      expect(decision.response.status).toBe(422);
+      const body = await decision.response.json();
+      expect(body).toEqual({
+        ok: false,
+        error: { code: "VALIDATION", message: "Request body too large." },
+      });
+    }
+  });
+
+  it("rejects a chunked body that crosses the cap (no Content-Length at all)", async () => {
+    const { stream } = bodyOf(9, 8 * 1024); // 72 KB in 8 KB chunks
+    const decision = await secureRpcRequest({
+      ...post(SAME_ORIGIN),
+      body: stream,
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("rejects an UNDER-declared body by the bytes actually received", async () => {
+    const { stream } = bodyOf(9, 8 * 1024);
+    const decision = await secureRpcRequest({
+      ...post({ ...SAME_ORIGIN, "content-length": "10" }),
+      body: stream,
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("hands a body at the cap to the framework from the bounded buffer", async () => {
+    const bytes = new Uint8Array(MAX_BODY_BYTES).fill(97);
+    const decision = await secureRpcRequest({
+      ...post({ ...SAME_ORIGIN, "content-length": String(MAX_BODY_BYTES) }),
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let offset = 0; offset < bytes.length; offset += 4096) {
+            controller.enqueue(bytes.slice(offset, offset + 4096));
+          }
+          controller.close();
+        },
+      }),
+    });
+    expect(decision.kind).toBe("pass");
+    if (decision.kind === "pass") {
+      expect(decision.bytes?.byteLength).toBe(MAX_BODY_BYTES);
+    }
+  });
+
+  it("returns an empty buffer for a POST without a body", async () => {
+    const decision = await secureRpcRequest({
+      ...post(SAME_ORIGIN),
+      body: null,
+    });
+    expect(decision).toEqual({ kind: "pass", bytes: new Uint8Array(0) });
+  });
+
+  it("honours an injected cap", async () => {
+    const { stream } = bodyOf(3, 10);
+    const decision = await secureRpcRequest({
+      ...post(SAME_ORIGIN),
+      body: stream,
+      maxBodyBytes: 25,
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("bounds PUT/PATCH as well as POST", async () => {
+    for (const method of ["PUT", "PATCH"]) {
+      const { stream } = bodyOf(9, 8 * 1024);
+      const decision = await secureRpcRequest({
+        ...post(SAME_ORIGIN),
+        method,
+        body: stream,
+      });
+      expect(decision.kind, method).toBe("reject");
+    }
+  });
+});
+
+describe("secureRpcRequest — rejection responses carry TR-14 and no-store", () => {
+  it("every rejection is JSON, no-store, nosniff, no-referrer-leak, frame-denied", async () => {
+    const rejections = [
+      await secureRpcRequest({
+        ...post({ origin: "https://evil.example" }),
+        body: null,
+      }),
+      await secureRpcRequest({
+        ...post({ ...SAME_ORIGIN, "content-length": String(MAX_BODY_BYTES + 1) }),
+        body: null,
+      }),
+    ];
+    for (const decision of rejections) {
+      expect(decision.kind).toBe("reject");
+      if (decision.kind !== "reject") {
+        continue;
+      }
+      const { headers } = decision.response;
+      expect(headers.get("content-type")).toBe("application/json");
+      expect(headers.get("cache-control")).toBe("no-store");
+      expect(headers.get("x-content-type-options")).toBe("nosniff");
+      expect(headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+      expect(headers.get("x-frame-options")).toBe("DENY");
+    }
+  });
+});
+
+describe("encoder sanity used above", () => {
+  it("8 KB × 9 exceeds the 64 KB cap", () => {
+    expect(8 * 1024 * 9).toBeGreaterThan(MAX_BODY_BYTES);
+    expect(encoder.encode("a").byteLength).toBe(1);
+  });
+});

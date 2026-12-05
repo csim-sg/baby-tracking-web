@@ -1,6 +1,7 @@
 /**
  * Application-boundary guards for the digital server functions and routes
- * (issue #24; ADR-002 §1 controls 1–2; FR-40/FR-43/FR-44 fail-closed; TR-12).
+ * (issue #24; ADR-002 §1 controls 1–2; FR-40/FR-43/FR-44 fail-closed; TR-12;
+ * issue #34 hardening).
  *
  * These helpers are the equivalent fail-closed boundary that replaces the
  * `vite.config.ts` handler entries for the now-real HTML routes: every
@@ -12,6 +13,23 @@
  * the #22-proven trap): it throws a `Response` that the SSR layer sends
  * verbatim, with the same statuses and bodies the nitro gate handler
  * produced in #22 (`gateResponseFor`).
+ *
+ * Issue #34 hardening layered on top — each has a matching unit or
+ * production-build check (tests/unit/security-*.test.ts,
+ * scripts/e2e/security.mjs):
+ * - the envelope module is the ONE typed source of error codes/statuses;
+ *   `throwEnvelope` delivers a guard's envelope with its SPEC status;
+ * - the per-IP rate-limit key is resolved through the trusted-proxy model
+ *   (`./client-ip`), never through the first `X-Forwarded-For` entry;
+ * - `withErrorBoundary` turns an unexpected exception inside an
+ *   envelope-returning handler into the typed `INTERNAL` /
+ *   `DEPENDENCY_UNAVAILABLE` envelope, so a database error (statement text,
+ *   bound parameters) never reaches the client.
+ *
+ * The same-origin and body-bound decisions are ALSO enforced before this
+ * module runs, at the RPC boundary in `handlers/security-middleware.ts`
+ * (Nitro, before the framework parses the body). The per-handler checks
+ * below stay as defense in depth and for direct handler calls.
  */
 
 import {
@@ -19,9 +37,22 @@ import {
   getRequestHeader,
   setResponseHeader,
   setResponseHeaders,
+  setResponseStatus,
 } from "@tanstack/react-start/server";
 import { getDatabasePool } from "../db/pool";
 import { gateResponseFor, type DigitalSurface } from "../digital-gate";
+import { MAX_BODY_BYTES } from "../body-limit";
+import {
+  dependencyUnavailableError,
+  envelopeResponse,
+  forbiddenError,
+  httpStatusFor,
+  internalError,
+  payloadTooLargeResponse,
+  rateLimitedError,
+  type Envelope,
+  type ErrorEnvelope,
+} from "../envelope";
 import { getDigitalReadiness } from "../readiness";
 import { emailVerificationRequired } from "./mailer";
 import {
@@ -30,13 +61,21 @@ import {
   requestOrigin,
 } from "./origin";
 import {
+  resolveClientIp,
+  trustedProxyHops,
+} from "./client-ip";
+import {
   consumeRateLimit,
   type RateLimitedAction,
   RATE_LIMIT_POLICIES,
 } from "./rate-limit";
 
-/** TR-12: request bodies are bounded (JSON ≤ 64 KB). */
-export const MAX_BODY_BYTES = 64 * 1024;
+/**
+ * TR-12: request bodies are bounded (JSON ≤ 64 KB). The constant lives with
+ * the bound helpers (../body-limit) so the RPC middleware enforces it without
+ * importing this DB-backed module; re-exported for the existing importers.
+ */
+export { MAX_BODY_BYTES };
 
 /** TR-14: security headers carried by every delivered app/auth HTML page. */
 export function securityHeaders(): Record<string, string> {
@@ -49,6 +88,22 @@ export function securityHeaders(): Record<string, string> {
 
 function jsonHeaders(): Record<string, string> {
   return { "content-type": "application/json", "cache-control": "no-store" };
+}
+
+/**
+ * Records `status` as the response status through the framework helper.
+ * On the real client path (`x-tsr-serverFn`) the framework reconciles a
+ * handler-thrown `Response` to HTTP 200 and keeps only its body and
+ * non-protocol headers, so without this the SPEC status never reaches the
+ * wire (issue #34 measured on the production build). A no-op outside a
+ * request context (unit/integration calls that exercise a guard directly).
+ */
+export function markResponseStatus(status: number): void {
+  try {
+    setResponseStatus(status);
+  } catch {
+    // No Start request context: nothing to record.
+  }
 }
 
 /**
@@ -73,6 +128,7 @@ export async function throwUnlessSurfaceReady(
   // Not ready, launch-disabled, or cloud-only in self-host/unknown mode:
   // send the exact gate response (503 naming the failure, or 404).
   const { status, body } = gateResponseFor(surface, readiness);
+  markResponseStatus(status);
   throw new Response(JSON.stringify(body), {
     status,
     headers: jsonHeaders(),
@@ -92,38 +148,41 @@ export async function setDocumentSecurityHeaders(
   );
 }
 
+/**
+ * Throws an envelope error as the `Response` a guard must deliver, with
+ * the SPEC status of its code (plus any extra headers such as
+ * `retry-after`). Never returns.
+ */
+export function throwEnvelope(
+  error: ErrorEnvelope,
+  extraHeaders: Record<string, string> = {},
+): never {
+  markResponseStatus(httpStatusFor(error.error.code));
+  throw envelopeResponse(error, extraHeaders);
+}
+
 /** 403 JSON envelope Response (never distinguishes more than "rejected"). */
 export function forbiddenEnvelope(message: string): Response {
-  return new Response(
-    JSON.stringify({ ok: false, error: { code: "FORBIDDEN", message } }),
-    { status: 403, headers: jsonHeaders() },
-  );
+  markResponseStatus(403);
+  return envelopeResponse(forbiddenError(message));
 }
 
 /**
  * 429 JSON envelope Response for a tripped rate limit. The SPEC envelope's
- * documented codes do not enumerate 429; the AC for this issue requires 429
- * for repeated auth actions, so RATE_LIMITED→429 is the recorded extension.
+ * documented codes do not enumerate 429; the Error Handling table requires
+ * 429 for repeated auth actions, so RATE_LIMITED→429 is the recorded
+ * extension.
  */
 export function rateLimitEnvelope(
   action: RateLimitedAction,
   retryAfterSeconds: number,
 ): Response {
-  return new Response(
-    JSON.stringify({
-      ok: false,
-      error: {
-        code: "RATE_LIMITED",
-        message: `Too many ${action.replace("-", " ")} attempts. Try again later.`,
-      },
-    }),
-    {
-      status: 429,
-      headers: {
-        ...jsonHeaders(),
-        "retry-after": String(Math.max(1, retryAfterSeconds)),
-      },
-    },
+  markResponseStatus(429);
+  return envelopeResponse(
+    rateLimitedError(
+      `Too many ${action.replace("-", " ")} attempts. Try again later.`,
+    ),
+    { "retry-after": String(Math.max(1, retryAfterSeconds)) },
   );
 }
 
@@ -144,37 +203,34 @@ export async function guardMutation(
     throw forbiddenEnvelope("Request origin is not allowed.");
   }
 
+  // Defense in depth: the RPC boundary (security-middleware.ts) already
+  // bounded the bytes the framework parsed. This declared-length check
+  // only covers a direct handler invocation that bypasses that middleware.
   const contentLength = Number(getRequest()?.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    throw new Response(
-      JSON.stringify({
-        ok: false,
-        error: { code: "VALIDATION", message: "Request body too large." },
-      }),
-      { status: 422, headers: jsonHeaders() },
-    );
+    markResponseStatus(422);
+    throw payloadTooLargeResponse();
   }
 }
 
 /**
- * Client IP for rate limiting. The first X-Forwarded-For entry is trusted
- * as the client address when present (deployments run behind a proxy that
- * owns this header; self-host docs must state the requirement — SPEC
- * §Security). Without the header the direct peer address is used; a
- * placeholder groups otherwise-unidentifiable clients.
+ * Client IP for rate limiting, resolved through the trusted-proxy model
+ * (./client-ip — SPEC §Security: forwarded client IPs are trusted only from
+ * the configured proxy). With the default `TRUST_PROXY_HOPS=0` the direct
+ * peer address is the client and `X-Forwarded-For` is ignored, so a client
+ * cannot mint fresh per-IP buckets with a spoofed header. The peer comes
+ * from the server request (`ip` / `context.clientAddress`); requests whose
+ * address cannot be determined share one placeholder bucket.
  */
 export function clientIpForRateLimit(): string {
-  const forwarded = getRequestHeader("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) {
-      return first;
-    }
-  }
   const request = getRequest() as unknown as
-    | { context?: { clientAddress?: string }; ip?: string }
+    | { ip?: unknown; context?: { clientAddress?: unknown } }
     | undefined;
-  return request?.context?.clientAddress ?? request?.ip ?? "unidentified";
+  return resolveClientIp({
+    peerAddress: request?.context?.clientAddress ?? request?.ip,
+    forwardedFor: getRequestHeader("x-forwarded-for") ?? null,
+    hops: trustedProxyHops(),
+  });
 }
 
 /** Applies both per-IP and per-identifier/action limits for one action. */
@@ -225,4 +281,90 @@ export function applyAuthSetCookies(headers: Headers): void {
   for (const cookie of headers.getSetCookie()) {
     setResponseHeader("Set-Cookie", cookie);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Server-function error boundary (issue #34; typed error handling)
+// ---------------------------------------------------------------------------
+
+/**
+ * True for errors that mean a backing dependency could not serve the
+ * request — the `DEPENDENCY_UNAVAILABLE` (503) class of the SPEC envelope.
+ * Recognizes the node/pg connection failures and the PostgreSQL "server
+ * unavailable / retryable" SQLSTATE classes, through Drizzle's
+ * `DrizzleQueryError` wrapper (`cause`). Everything else is an `INTERNAL`.
+ */
+export function isDependencyOutage(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") {
+      if (
+        NODE_CONNECTION_ERROR_CODES.has(code) ||
+        PG_UNAVAILABLE_SQLSTATE_CLASSES.has(code.slice(0, 2)) ||
+        PG_UNAVAILABLE_SQLSTATES.has(code)
+      ) {
+        return true;
+      }
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+const NODE_CONNECTION_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "PROTOCOL_CONNECTION_LOST",
+]);
+
+/** SQLSTATE classes 08 (connection exception) and 53 (insufficient resources). */
+const PG_UNAVAILABLE_SQLSTATE_CLASSES = new Set(["08", "53"]);
+
+const PG_UNAVAILABLE_SQLSTATES = new Set([
+  "40001", // serialization_failure — retryable
+  "40P01", // deadlock_detected — retryable
+  "55006", // object_in_use
+  "57P01", // admin_shutdown
+  "57P02", // crash_shutdown
+  "57P03", // cannot_connect_now
+]);
+
+/**
+ * Wraps an envelope-returning server-function handler so an unexpected
+ * exception can never leave the server: a guard's `Response` (fail-closed
+ * 503/404, 403, 429) passes through untouched, and any other thrown value
+ * becomes the typed `DEPENDENCY_UNAVAILABLE` or `INTERNAL` envelope — a
+ * generic message, never the error text (a database error carries the
+ * statement and its bound parameters; SPEC §Error Handling "log a
+ * sanitized error"). Applied to every handler whose result is an
+ * `Envelope<…>` (asserted by tests/unit/security-boundaries.test.ts).
+ *
+ * This boundary deliberately performs no logging: structured, redacted
+ * logging is issue #33's module and may hook the marked line below.
+ */
+export function withErrorBoundary<Ctx, T>(
+  handler: (ctx: Ctx) => Promise<Envelope<T>>,
+): (ctx: Ctx) => Promise<Envelope<T>> {
+  return async (ctx: Ctx): Promise<Envelope<T>> => {
+    try {
+      return await handler(ctx);
+    } catch (error) {
+      if (error instanceof Response) {
+        throw error;
+      }
+      // #33: the structured, redacted "server function failed" event goes
+      // here (error CLASS only — never message, stack or request data).
+      return isDependencyOutage(error)
+        ? dependencyUnavailableError()
+        : internalError();
+    }
+  };
 }

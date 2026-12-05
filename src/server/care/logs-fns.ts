@@ -18,6 +18,10 @@
  * so a malformed direct RPC call returns VALIDATION instead of throwing);
  * malformed resource ids read as NOT_FOUND — never reaching a PostgreSQL
  * `uuid` comparison (canonical 8-4-4-4-12 shape from the shared guard).
+ *
+ * Issue #34: every handler runs inside `withErrorBoundary` — an unexpected
+ * exception (a database failure) answers the typed INTERNAL /
+ * DEPENDENCY_UNAVAILABLE envelope, never the raw error.
  */
 
 import { createServerFn } from "@tanstack/react-start";
@@ -28,7 +32,11 @@ import {
   payloadRejection,
   validateLogDate,
 } from "../../domain/care-values";
-import { guardMutation, throwUnlessSurfaceReady } from "../auth/guard";
+import {
+  guardMutation,
+  throwUnlessSurfaceReady,
+  withErrorBoundary,
+} from "../auth/guard";
 import { requireCareAccess } from "../billing/entitlement";
 import { getAuthInstance } from "../auth/instance";
 import {
@@ -59,36 +67,38 @@ async function currentUserId(): Promise<string | null> {
 /** `logs.list` (read): newest first, 30 per page, optional child filter. */
 export const listLogsFn = createServerFn({ method: "GET" })
   .validator((d: unknown) => d as { cursor?: string; childId?: string })
-  .handler(async ({ data }): Promise<Envelope<HistoryPage>> => {
-    await throwUnlessSurfaceReady("app");
-    const userId = await currentUserId();
-    if (!userId) {
-      return unauthenticatedError();
-    }
-    const denial = await requireCareAccess(userId);
-    if (denial) {
-      return denial;
-    }
-    const rejection = payloadRejection(data, ["cursor", "childId"]);
-    if (rejection) {
-      return validationError({ [rejection.field]: rejection.problem });
-    }
-    let cursor: { date: string; id: string } | undefined;
-    if (data.cursor !== undefined) {
-      const parsed = parseHistoryCursor(data.cursor);
-      if (!parsed) {
-        return validationError({ cursor: "This page link is not valid." });
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<Envelope<HistoryPage>> => {
+      await throwUnlessSurfaceReady("app");
+      const userId = await currentUserId();
+      if (!userId) {
+        return unauthenticatedError();
       }
-      cursor = parsed;
-    }
-    if (data.childId !== undefined && !isUuidShape(data.childId)) {
-      // A filter is an input, not a resource reference: a malformed filter
-      // is VALIDATION; a well-formed foreign child simply yields an empty
-      // page (D12).
-      return validationError({ childId: "Choose a child profile." });
-    }
-    return listLogs(userId, { cursor, childId: data.childId });
-  });
+      const denial = await requireCareAccess(userId);
+      if (denial) {
+        return denial;
+      }
+      const rejection = payloadRejection(data, ["cursor", "childId"]);
+      if (rejection) {
+        return validationError({ [rejection.field]: rejection.problem });
+      }
+      let cursor: { date: string; id: string } | undefined;
+      if (data.cursor !== undefined) {
+        const parsed = parseHistoryCursor(data.cursor);
+        if (!parsed) {
+          return validationError({ cursor: "This page link is not valid." });
+        }
+        cursor = parsed;
+      }
+      if (data.childId !== undefined && !isUuidShape(data.childId)) {
+        // A filter is an input, not a resource reference: a malformed filter
+        // is VALIDATION; a well-formed foreign child simply yields an empty
+        // page (D12).
+        return validationError({ childId: "Choose a child profile." });
+      }
+      return listLogs(userId, { cursor, childId: data.childId });
+    }),
+  );
 
 /**
  * `logs.get` (read): by log id, or by `(childId, date)` for the editor
@@ -99,40 +109,42 @@ export const getLogFn = createServerFn({ method: "GET" })
   .validator(
     (d: unknown) => d as { id?: string; childId?: string; date?: string },
   )
-  .handler(async ({ data }): Promise<Envelope<LogView>> => {
-    await throwUnlessSurfaceReady("app");
-    const userId = await currentUserId();
-    if (!userId) {
-      return unauthenticatedError();
-    }
-    const denial = await requireCareAccess(userId);
-    if (denial) {
-      return denial;
-    }
-    const rejection = payloadRejection(data, ["id", "childId", "date"]);
-    if (rejection) {
-      return validationError({ [rejection.field]: rejection.problem });
-    }
-    if (data.id !== undefined) {
-      if (!isUuidShape(data.id)) {
-        return notFoundError();
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<Envelope<LogView>> => {
+      await throwUnlessSurfaceReady("app");
+      const userId = await currentUserId();
+      if (!userId) {
+        return unauthenticatedError();
       }
-      return getLog(userId, { logId: data.id });
-    }
-    if (data.childId !== undefined && data.date !== undefined) {
-      if (!isUuidShape(data.childId)) {
-        return notFoundError();
+      const denial = await requireCareAccess(userId);
+      if (denial) {
+        return denial;
       }
-      const date = validateLogDate(data.date);
-      if ("problem" in date) {
-        return validationError({ date: date.problem });
+      const rejection = payloadRejection(data, ["id", "childId", "date"]);
+      if (rejection) {
+        return validationError({ [rejection.field]: rejection.problem });
       }
-      return getLog(userId, { childId: data.childId, logDate: date.value });
-    }
-    return validationError({
-      id: "Provide a log id, or a child and a date.",
-    });
-  });
+      if (data.id !== undefined) {
+        if (!isUuidShape(data.id)) {
+          return notFoundError();
+        }
+        return getLog(userId, { logId: data.id });
+      }
+      if (data.childId !== undefined && data.date !== undefined) {
+        if (!isUuidShape(data.childId)) {
+          return notFoundError();
+        }
+        const date = validateLogDate(data.date);
+        if ("problem" in date) {
+          return validationError({ date: date.problem });
+        }
+        return getLog(userId, { childId: data.childId, logDate: date.value });
+      }
+      return validationError({
+        id: "Provide a log id, or a child and a date.",
+      });
+    }),
+  );
 
 /**
  * `logs.create` (write): child + date + owned template. Duplicate
@@ -145,22 +157,24 @@ export const createLogFn = createServerFn({ method: "POST" })
     (d: unknown) =>
       d as { childId?: string; date?: string; templateId?: string },
   )
-  .handler(async ({ data }): Promise<Envelope<LogView>> => {
-    await guardMutation("app");
-    const userId = await currentUserId();
-    if (!userId) {
-      return unauthenticatedError();
-    }
-    const denial = await requireCareAccess(userId);
-    if (denial) {
-      return denial;
-    }
-    const rejection = payloadRejection(data, ["childId", "date", "templateId"]);
-    if (rejection) {
-      return validationError({ [rejection.field]: rejection.problem });
-    }
-    return createLog(userId, data.childId, data.date, data.templateId);
-  });
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<Envelope<LogView>> => {
+      await guardMutation("app");
+      const userId = await currentUserId();
+      if (!userId) {
+        return unauthenticatedError();
+      }
+      const denial = await requireCareAccess(userId);
+      if (denial) {
+        return denial;
+      }
+      const rejection = payloadRejection(data, ["childId", "date", "templateId"]);
+      if (rejection) {
+        return validationError({ [rejection.field]: rejection.problem });
+      }
+      return createLog(userId, data.childId, data.date, data.templateId);
+    }),
+  );
 
 /**
  * `logs.delete` (delete): owned id plus the explicit confirmation flag
@@ -169,27 +183,29 @@ export const createLogFn = createServerFn({ method: "POST" })
  */
 export const deleteLogFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { id?: string; confirm?: boolean })
-  .handler(async ({ data }): Promise<Envelope<{ deleted: true }>> => {
-    await guardMutation("app");
-    const userId = await currentUserId();
-    if (!userId) {
-      return unauthenticatedError();
-    }
-    const denial = await requireCareAccess(userId);
-    if (denial) {
-      return denial;
-    }
-    const rejection = payloadRejection(data, ["id", "confirm"]);
-    if (rejection) {
-      return validationError({ [rejection.field]: rejection.problem });
-    }
-    if (!isUuidShape(data.id)) {
-      return notFoundError();
-    }
-    if (data.confirm !== true) {
-      return validationError({
-        confirm: "Confirm that this log and its entries should be deleted.",
-      });
-    }
-    return deleteLog(userId, data.id);
-  });
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<Envelope<{ deleted: true }>> => {
+      await guardMutation("app");
+      const userId = await currentUserId();
+      if (!userId) {
+        return unauthenticatedError();
+      }
+      const denial = await requireCareAccess(userId);
+      if (denial) {
+        return denial;
+      }
+      const rejection = payloadRejection(data, ["id", "confirm"]);
+      if (rejection) {
+        return validationError({ [rejection.field]: rejection.problem });
+      }
+      if (!isUuidShape(data.id)) {
+        return notFoundError();
+      }
+      if (data.confirm !== true) {
+        return validationError({
+          confirm: "Confirm that this log and its entries should be deleted.",
+        });
+      }
+      return deleteLog(userId, data.id);
+    }),
+  );

@@ -800,16 +800,16 @@ async function boundarySection(server) {
   // The two layers agree: a same-origin `Sec-Fetch-Site` does not excuse a
   // missing or foreign Origin. Both layers answer the same typed 403, so
   // the response alone cannot tell which one refused — whether the body was
-  // read first can: the 403 below arrives while the declared body is still
-  // withheld, which only a refusal at the boundary can do.
-  const CAP_BYTES = String(CAP + 1);
+  // read first can: the 403 below arrives while a body within the cap is
+  // still withheld. Were the boundary to admit the request, the server
+  // would sit waiting for that body instead of answering.
   for (const [label, extra] of [
     ["`Sec-Fetch-Site: same-origin` and no Origin", { "sec-fetch-site": "same-origin" }],
     ["`Sec-Fetch-Site: same-origin` under a foreign Origin", { "sec-fetch-site": "same-origin", origin: "https://evil.example" }],
   ]) {
     const withheld = await socket(server.port, {
       path,
-      headers: { ...RPC_HEADERS, "content-length": CAP_BYTES, ...extra },
+      headers: { ...RPC_HEADERS, "content-length": "1000", ...extra },
       finish: false,
     });
     expectEnvelope(

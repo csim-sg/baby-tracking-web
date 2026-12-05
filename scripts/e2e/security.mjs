@@ -1256,10 +1256,20 @@ async function failureSection(pool, server) {
       failedResult?.ok === false &&
       failedResult.error.code === "INTERNAL" &&
       failedResult.error.message === "Something went wrong. Try again." &&
-      !failed.text.includes(SECOND) &&
-      !failed.text.includes("child_profile") &&
-      !failed.text.includes("42P01"),
+      Object.keys(failedResult.error).join() === "code,message",
     `status ${failed.status}; ${failed.text.slice(0, 170)}`,
+  );
+  // What the framework does with an exception it is given instead: it
+  // serializes it into this same HTTP 200 response, and a failed query's
+  // message is `Failed query: <statement> params: <bound values>`.
+  check(
+    "the failure puts no statement, no parameter value and no SQLSTATE on the wire",
+    !failed.text.includes(SECOND) &&
+      !failed.text.includes("Failed query") &&
+      !failed.text.includes("child_profile") &&
+      !failed.text.includes("42P01") &&
+      !failed.text.includes("params:"),
+    failed.text.slice(0, 170),
   );
   const lines = await linesOf(server, failed.headers["x-request-id"]);
   const events = eventsOf(lines);

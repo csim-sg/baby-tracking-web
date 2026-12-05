@@ -395,10 +395,14 @@ function failureCodeOf(error: unknown): ServerFunctionFailureCode {
  * line. Applied to every handler whose result is an `Envelope<…>` (asserted
  * by tests/unit/security-boundaries.test.ts).
  *
- * Why a boundary at all: left to escape, the exception reaches the
- * framework's generic error path, which serializes the error to the client
- * AND reports it with `console.error` — the raw message and stack on
- * stderr, outside the structured log and its redaction.
+ * Why a boundary at all: an exception the handler lets escape is not an
+ * error to the framework — it becomes the call's RESULT. The framework
+ * returns it from the server function and serializes it into the HTTP 200
+ * response to the client, and writes nothing to the log. Measured on the
+ * production build with this boundary removed: a failed insert answered
+ * `Failed query: insert into "child_profile" (…) params: …` — the whole
+ * statement and its bound values, in the client's response
+ * (scripts/e2e/security.mjs, "an exception inside a server function").
  */
 export function withErrorBoundary<Ctx, T>(
   handler: (ctx: Ctx) => Promise<Envelope<T>>,
@@ -423,9 +427,8 @@ export function withErrorBoundary<Ctx, T>(
  * The same boundary for a handler whose result is NOT an envelope (the GET
  * views): an unexpected exception answers `fallback(code)` — the handler's
  * own fail-closed value, or a gate `Response` it throws — after the same
- * `server_function.failed` line. Without it the framework's generic error
- * path answers for the handler, with the raw error on the wire and on
- * stderr.
+ * `server_function.failed` line. Without it the framework serializes the
+ * exception into the client's response, as described above.
  */
 export function withErrorBoundaryOr<Ctx, T>(
   handler: (ctx: Ctx) => Promise<T>,

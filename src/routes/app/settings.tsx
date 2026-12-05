@@ -209,6 +209,32 @@ function SettingsPage() {
         </p>
       </section>
 
+      {gate.kind === "ok" && gate.billingEnabled && (
+        <section
+          aria-labelledby="settings-billing-heading"
+          className="flex flex-col gap-3"
+        >
+          <h2
+            id="settings-billing-heading"
+            className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+          >
+            Billing &amp; subscription
+          </h2>
+          <p className="text-sm text-stone-600">
+            View your cloud plan status, subscribe, update your payment method,
+            view invoices, or cancel at period end.
+          </p>
+          <div>
+            <a
+              href="/app/billing"
+              className="inline-block rounded-lg border border-control-line bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+            >
+              Manage billing
+            </a>
+          </div>
+        </section>
+      )}
+
       {marketing.enabled && <MarketingConsentSection marketing={marketing} />}
 
       <section

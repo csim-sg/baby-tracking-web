@@ -123,6 +123,17 @@ function isExportPath(pathname: string): boolean {
 }
 
 /**
+ * The bounded #30 cloud billing matcher: the EXACT path `/app/billing` only.
+ * Cloud-only (FR-26/AC-12): in self-host and unknown modes `/app/billing`
+ * (and any `/app/billing/*` subpath) returns 404 JSON without reading Stripe
+ * or redirecting to sign-in. In ready cloud mode `/app/billing` requires an
+ * authenticated, email-verified session; adjacent subpaths stay 404 JSON.
+ */
+function isBillingPath(pathname: string): boolean {
+  return pathname === "/app/billing";
+}
+
+/**
  * The bounded #29 webhook matcher: the EXACT path `/api/stripe/webhook`
  * only. The path has NO session and NO origin guard (Stripe is the
  * caller); it is admitted when the digital surface is ready and the mode
@@ -151,6 +162,7 @@ function isDigitalPath(pathname: string): boolean {
     isTemplatePath(pathname) ||
     isLogPath(pathname) ||
     isExportPath(pathname) ||
+    isBillingPath(pathname) ||
     isWebhookPath(pathname) ||
     DIGITAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
@@ -159,6 +171,9 @@ function isDigitalPath(pathname: string): boolean {
 function surfaceForPath(pathname: string): DigitalSurface {
   if (pathname === "/api/stripe/webhook") {
     return "webhook";
+  }
+  if (pathname === "/app/billing" || pathname.startsWith("/app/billing/")) {
+    return "billing";
   }
   if (pathname === "/app" || pathname.startsWith("/app/")) {
     return "app";
@@ -188,13 +203,18 @@ export default defineEventHandler(async (event) => {
     return undefined;
   }
 
+  const surface = surfaceForPath(pathname);
   const readiness = await getDigitalReadiness();
-  if (!readiness.ready || readiness.launchDisabled) {
-    // Fail-closed: the exact #22 gate responses, verbatim.
-    const { status, body } = gateResponseFor(
-      surfaceForPath(pathname),
-      readiness,
-    );
+  if (
+    !readiness.ready ||
+    readiness.launchDisabled ||
+    ((surface === "billing" || surface === "webhook") &&
+      readiness.mode !== "cloud")
+  ) {
+    // Fail-closed: the exact #22/#29/#30 gate responses, verbatim (404 in
+    // self-host/unknown modes for billing & webhook even when self-host is
+    // ready, 404 when launch-disabled, 503 when dependencies are unready).
+    const { status, body } = gateResponseFor(surface, readiness);
     return new Response(JSON.stringify(body), {
       status,
       headers: GATE_JSON_HEADERS,
@@ -202,16 +222,15 @@ export default defineEventHandler(async (event) => {
   }
 
   // Ready: unknown subpaths never reach the renderer's catch-all. The
-  // bounded template (#25), log (#26), filled-print (#27) and export (#28)
-  // routes are admitted exactly, plus the #29 webhook endpoint (no
-  // session — Stripe is the caller; its handler owns signature
-  // verification and the mode check).
+  // bounded template (#25), log (#26), filled-print (#27), export (#28),
+  // cloud billing (#30) and webhook (#29) routes are admitted exactly.
   if (
     !DIGITAL_EXACT_PATHS.has(pathname) &&
     !isTemplatePath(pathname) &&
     !isLogPath(pathname) &&
     !isLogPrintPath(pathname) &&
     !isExportPath(pathname) &&
+    !isBillingPath(pathname) &&
     !isWebhookPath(pathname)
   ) {
     return new Response(
@@ -225,15 +244,17 @@ export default defineEventHandler(async (event) => {
 
   // Session boundary for the app surface (real 302s; the route's beforeLoad
   // re-checks for defense in depth and client-side navigations). The #28
-  // export endpoint is admitted here too: an unauthenticated request 302s
-  // to /sign-in with the LOCAL return path before the nitro handler runs.
+  // export endpoint and #30 cloud billing route are admitted here too: an
+  // unauthenticated request 302s to /sign-in with the LOCAL pathname return
+  // path before the route or nitro handler runs.
   if (
     pathname === "/app" ||
     pathname === "/app/settings" ||
     isTemplatePath(pathname) ||
     isLogPath(pathname) ||
     isLogPrintPath(pathname) ||
-    isExportPath(pathname)
+    isExportPath(pathname) ||
+    isBillingPath(pathname)
   ) {
     try {
       const session = await getAuthInstance().api.getSession({

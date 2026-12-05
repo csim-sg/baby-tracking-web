@@ -35,6 +35,7 @@ import {
 import { appUrl, getAuthInstance } from "./instance";
 import { changePasswordAndRevokeAll } from "./password-change";
 import { normalizeEmail, looksLikeEmail } from "./email";
+import { readRuntimeConfig } from "../runtime-config";
 
 type EnvelopeError = {
   code:
@@ -176,6 +177,8 @@ export type AppGate =
       kind: "ok";
       session: NonNullable<SessionView>;
       verificationRequired: boolean;
+      /** Derived boolean (FR-26): true only in cloud mode; self-host has no billing UI. */
+      billingEnabled: boolean;
     };
 
 export const getAppGate = createServerFn({ method: "GET" }).handler(
@@ -200,7 +203,9 @@ export const getAppGate = createServerFn({ method: "GET" }).handler(
     if ((await resolveAccess(session.user.id)) === "locked") {
       return { kind: "locked" };
     }
-    return { kind: "ok", session, verificationRequired };
+    const config = readRuntimeConfig();
+    const billingEnabled = config.mode.known && config.mode.value === "cloud";
+    return { kind: "ok", session, verificationRequired, billingEnabled };
   },
 );
 

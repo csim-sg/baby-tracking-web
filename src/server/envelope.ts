@@ -41,8 +41,7 @@ export type EnvelopeError = {
 };
 
 export type Envelope<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: EnvelopeError };
+  { ok: true; data: T } | { ok: false; error: EnvelopeError };
 
 /** The error side of an envelope (what `envelopeResponse` delivers). */
 export type ErrorEnvelope = Extract<Envelope<never>, { ok: false }>;
@@ -81,15 +80,11 @@ export function validationError(
   return { ok: false, error: { code: "VALIDATION", message, fields } };
 }
 
-export function notFoundError(
-  message = "Not found",
-): ErrorEnvelope {
+export function notFoundError(message = "Not found"): ErrorEnvelope {
   return { ok: false, error: { code: "NOT_FOUND", message } };
 }
 
-export function limitError(
-  message: string,
-): ErrorEnvelope {
+export function limitError(message: string): ErrorEnvelope {
   return { ok: false, error: { code: "LIMIT", message } };
 }
 
@@ -189,5 +184,21 @@ export function envelopeResponse(
 export function payloadTooLargeResponse(): Response {
   return envelopeResponse(
     envelopeError({ code: "VALIDATION", message: "Request body too large." }),
+  );
+}
+
+/**
+ * TR-12: the typed 422 for an RPC document (a request body, or a GET's
+ * `payload` query parameter) that is not a JSON object. Answered at the RPC
+ * boundary (handlers/security-middleware.ts) BEFORE the framework parses
+ * it: left to parse it itself, the framework answers its generic 500 and
+ * reports the parser's raw error on stderr. Never echoes request data.
+ */
+export function invalidPayloadResponse(): Response {
+  return envelopeResponse(
+    envelopeError({
+      code: "VALIDATION",
+      message: "Request payload must be a JSON object.",
+    }),
   );
 }

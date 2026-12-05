@@ -8,12 +8,15 @@
 // framework reads the body before any validator or handler runs, so the
 // handler-level checks alone were never a boundary: measured on the #24–#29
 // build, a 70 KB declared body and an unbounded chunked body were both
-// parsed in full before the handler's 422. The wiring itself (statuses and
-// headers on the wire) is proven on the production build by
-// scripts/e2e/security.mjs.
+// parsed in full before the handler's 422. The same position lets the
+// boundary require that a request document BE JSON before the framework's
+// parser sees it (that parser does not catch its own failures). The wiring
+// itself (statuses and headers on the wire) is proven on the production
+// build by scripts/e2e/security.mjs.
 import { describe, expect, it } from "vitest";
 
 import {
+  isJsonObjectDocument,
   isRpcPath,
   RPC_PREFIX,
   secureRpcRequest,
@@ -245,8 +248,11 @@ describe("secureRpcRequest — the body bound at read time", () => {
     expect(decision.kind).toBe("reject");
   });
 
-  it("hands a body at the cap to the framework from the bounded buffer", async () => {
-    const bytes = new Uint8Array(MAX_BODY_BYTES).fill(97);
+  it("hands a JSON body at the cap to the framework from the bounded buffer", async () => {
+    const wrapper = '{"pad":""}';
+    const document = `{"pad":"${"a".repeat(MAX_BODY_BYTES - wrapper.length)}"}`;
+    const bytes = encoder.encode(document);
+    expect(bytes.byteLength).toBe(MAX_BODY_BYTES);
     const decision = await secureRpcRequest({
       ...post({ ...SAME_ORIGIN, "content-length": String(MAX_BODY_BYTES) }),
       body: new ReadableStream<Uint8Array>({
@@ -264,9 +270,9 @@ describe("secureRpcRequest — the body bound at read time", () => {
     }
   });
 
-  it("returns an empty buffer for a POST without a body", async () => {
+  it("returns an empty buffer for a POST without a body or content type", async () => {
     const decision = await secureRpcRequest({
-      ...post(SAME_ORIGIN),
+      ...post({ origin: APP }),
       body: null,
     });
     expect(decision).toEqual({ kind: "pass", bytes: new Uint8Array(0) });
@@ -295,6 +301,190 @@ describe("secureRpcRequest — the body bound at read time", () => {
   });
 });
 
+describe("secureRpcRequest — the RPC document is JSON before the framework parses it", () => {
+  const INVALID_PAYLOAD = {
+    ok: false,
+    error: {
+      code: "VALIDATION",
+      message: "Request payload must be a JSON object.",
+    },
+  };
+
+  const streamOf = (text: string) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(text));
+        controller.close();
+      },
+    });
+
+  const postBody = (entries: Record<string, string>, body: string | null) => ({
+    ...post(entries),
+    ...(body === null ? { body: null } : { body: streamOf(body) }),
+  });
+
+  /** The rejection for `input`, asserting it is one and carrying `INVALID_PAYLOAD`. */
+  async function rejected(input: Parameters<typeof secureRpcRequest>[0]) {
+    const decision = await secureRpcRequest(input);
+    expect(decision.kind).toBe("reject");
+    if (decision.kind !== "reject") {
+      throw new Error("unreachable");
+    }
+    expect(decision.response.status).toBe(422);
+    expect(await decision.response.json()).toEqual(INVALID_PAYLOAD);
+    return decision.response;
+  }
+
+  it("rejects a body that is not JSON, without echoing it", async () => {
+    const decision = await secureRpcRequest(
+      postBody(SAME_ORIGIN, "LOG-INJECT-PROBE 0123456789 zzzzzzzzzzzz"),
+    );
+    expect(decision.kind).toBe("reject");
+    if (decision.kind === "reject") {
+      const text = await decision.response.text();
+      expect(text).not.toContain("LOG-INJECT");
+      expect(JSON.parse(text)).toEqual(INVALID_PAYLOAD);
+    }
+  });
+
+  it("rejects a truncated JSON body", async () => {
+    await rejected(
+      postBody(SAME_ORIGIN, '{"data":{"nickname":"LOG-INJECT-PROBE"'),
+    );
+  });
+
+  it("rejects an EMPTY body declared as application/json", async () => {
+    await rejected({
+      ...post({ ...SAME_ORIGIN, "content-length": "0" }),
+      body: null,
+    });
+  });
+
+  it("rejects a JSON document whose top level is not an object", async () => {
+    // Each one throws inside the framework's deserializer, which reads the
+    // document's members first.
+    for (const document of ["null", "5", '"text"', "[]", "true"]) {
+      const response = await rejected(postBody(SAME_ORIGIN, document));
+      expect(response.status, document).toBe(422);
+    }
+  });
+
+  it("rejects bytes that are not UTF-8", async () => {
+    const decision = await secureRpcRequest({
+      ...post(SAME_ORIGIN),
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0x7b, 0xc3, 0x28, 0x7d])); // "{" <invalid> "}"
+          controller.close();
+        },
+      }),
+    });
+    expect(decision.kind).toBe("reject");
+  });
+
+  it("rejects a body under a form content type, even a well-formed one", async () => {
+    // The framework would hand the body to its FormData parser instead.
+    for (const contentType of [
+      "multipart/form-data; boundary=x",
+      "application/x-www-form-urlencoded",
+    ]) {
+      const decision = await secureRpcRequest(
+        postBody({ ...SAME_ORIGIN, "content-type": contentType }, '{"data":{}}'),
+      );
+      expect(decision.kind, contentType).toBe("reject");
+    }
+  });
+
+  it("rejects a body with no content type, or a non-JSON one", async () => {
+    await rejected(postBody({ origin: APP }, '{"data":{}}'));
+    await rejected(
+      postBody({ ...SAME_ORIGIN, "content-type": "text/plain" }, '{"data":{}}'),
+    );
+  });
+
+  it("still bounds first: an over-cap JSON body is 'too large', not 'invalid'", async () => {
+    const decision = await secureRpcRequest({
+      ...post(SAME_ORIGIN),
+      body: streamOf(`["${"a".repeat(MAX_BODY_BYTES)}"]`),
+    });
+    expect(decision.kind).toBe("reject");
+    if (decision.kind === "reject") {
+      const body = await decision.response.json();
+      expect(body.error.message).toBe("Request body too large.");
+    }
+  });
+
+  it("passes a well-formed JSON object from the bounded buffer, byte for byte", async () => {
+    for (const contentType of [
+      "application/json",
+      "application/json; charset=utf-8",
+      "Application/JSON",
+    ]) {
+      const document = '{"data":{"nickname":"Ada"},"context":null}';
+      const decision = await secureRpcRequest(
+        postBody({ ...SAME_ORIGIN, "content-type": contentType }, document),
+      );
+      expect(decision.kind, contentType).toBe("pass");
+      if (decision.kind === "pass") {
+        // The framework re-reads the document itself from these bytes.
+        expect(decision.bytes).toEqual(encoder.encode(document));
+      }
+    }
+  });
+
+  it("isJsonObjectDocument decides on the decoded document only", () => {
+    expect(isJsonObjectDocument(encoder.encode("{}"))).toBe(true);
+    expect(isJsonObjectDocument(encoder.encode('{"t":{"t":10},"f":127,"m":[]}'))).toBe(true);
+    expect(isJsonObjectDocument(new Uint8Array(0))).toBe(false);
+    expect(isJsonObjectDocument(encoder.encode("[{}]"))).toBe(false);
+    // 2000 nested arrays parse; the top level is what decides.
+    expect(isJsonObjectDocument(encoder.encode("[".repeat(2000) + "]".repeat(2000)))).toBe(false);
+  });
+
+  it("rejects a malformed payload query parameter on a GET", async () => {
+    for (const payload of ["{bad", "null", "5", "[]", '"text"', "LOG-INJECT"]) {
+      const decision = await secureRpcRequest({
+        method: "GET",
+        headers: headersOf({ origin: APP }),
+        body: null,
+        payloadQuery: payload,
+        allowedOrigins: [APP],
+      });
+      expect(decision.kind, JSON.stringify(payload)).toBe("reject");
+      if (decision.kind === "reject") {
+        expect(await decision.response.json()).toEqual(INVALID_PAYLOAD);
+      }
+    }
+  });
+
+  it("passes a JSON object payload query parameter, and a GET without one", async () => {
+    // An empty parameter is the framework's own "no input" case.
+    for (const payload of [undefined, null, "", "{}", '{"data":{"id":"x"}}']) {
+      const decision = await secureRpcRequest({
+        method: "GET",
+        headers: headersOf({ origin: APP }),
+        body: null,
+        payloadQuery: payload,
+        allowedOrigins: [APP],
+      });
+      expect(decision, String(payload)).toEqual({ kind: "pass", bytes: null });
+    }
+  });
+
+  it("checks the GET document without touching a body", async () => {
+    const { stream, pulled } = bodyOf(3);
+    const decision = await secureRpcRequest({
+      method: "GET",
+      headers: headersOf({ origin: APP }),
+      body: stream,
+      payloadQuery: "not json",
+      allowedOrigins: [APP],
+    });
+    expect(decision.kind).toBe("reject");
+    expect(pulled).toEqual([]);
+  });
+});
+
 describe("secureRpcRequest — rejection responses carry TR-14 and no-store", () => {
   it("every rejection is JSON, no-store, nosniff, no-referrer-leak, frame-denied", async () => {
     const rejections = [
@@ -305,6 +495,15 @@ describe("secureRpcRequest — rejection responses carry TR-14 and no-store", ()
       await secureRpcRequest({
         ...post({ ...SAME_ORIGIN, "content-length": String(MAX_BODY_BYTES + 1) }),
         body: null,
+      }),
+      await secureRpcRequest({
+        ...post(SAME_ORIGIN),
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode("not json"));
+            controller.close();
+          },
+        }),
       }),
     ];
     for (const decision of rejections) {

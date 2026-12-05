@@ -29,6 +29,20 @@
 //   cumulative cap, an overflow is rejected, and a body within the cap is
 //   handed to the framework from the bounded buffer. The cap counts bytes
 //   received, so chunked, absent or under-declared lengths cannot bypass it.
+// - requires the RPC document to be JSON before the framework parses it: a
+//   body must be declared `application/json` and be a well-formed JSON
+//   OBJECT document, and a GET's `payload` query parameter likewise. The
+//   framework deserializes before any validator runs, and it does not catch
+//   its own parse failure: measured on the #24–#33 build, a truncated or
+//   non-JSON body, an EMPTY body, `null`, a malformed multipart body and a
+//   malformed `?payload=` each answered the framework's generic 500 with
+//   the parser's raw error on stderr — one unauthenticated request each, and
+//   the message quotes a snippet of the body (SPEC §Logs: never a stack
+//   trace containing request data). What still reaches the framework is a
+//   JSON object that is not a valid framework serialization: that answers
+//   the framework's generic 500 with no request data on the wire or on
+//   stderr (scripts/e2e/security.mjs pins it); rejecting it here would mean
+//   validating against the framework's private wire format.
 //
 // Every other path — `/`, the free sheet, documents, the health endpoints,
 // the webhook (which owns its own raw-body bound) — returns `undefined`
@@ -50,6 +64,7 @@ import {
 import {
   envelopeResponse,
   forbiddenError,
+  invalidPayloadResponse,
   payloadTooLargeResponse,
 } from "../envelope";
 
@@ -58,6 +73,41 @@ export const RPC_PREFIX = "/_serverFn/";
 
 /** Methods that can carry a request body to a server function. */
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"]);
+
+/** The query parameter the framework reads a GET server function's input from. */
+const PAYLOAD_QUERY_PARAMETER = "payload";
+
+const decodeUtf8 = new TextDecoder("utf-8", { fatal: true });
+const encodeUtf8 = new TextEncoder();
+
+/**
+ * True when `bytes` decode as a well-formed JSON document with an object at
+ * the top level — the one shape the framework's deserializer reads (it
+ * starts at the document's `t`/`f`/`m` members). Anything else throws inside
+ * the framework.
+ */
+export function isJsonObjectDocument(bytes: Uint8Array): boolean {
+  try {
+    const document: unknown = JSON.parse(decodeUtf8.decode(bytes));
+    return (
+      typeof document === "object" &&
+      document !== null &&
+      !Array.isArray(document)
+    );
+  } catch {
+    // Not UTF-8, or not JSON: the framework's parser would throw.
+    return false;
+  }
+}
+
+/** The request declares an `application/json` body (any media-type case). */
+function declaresJsonBody(headers: Headers): boolean {
+  const contentType = headers.get("content-type");
+  return (
+    contentType !== null &&
+    contentType.toLowerCase().includes("application/json")
+  );
+}
 
 /** True for the RPC namespace only. */
 export function isRpcPath(pathname: string): boolean {
@@ -83,6 +133,8 @@ export async function secureRpcRequest(input: {
   method: string;
   headers: Headers;
   body: ReadableStream<Uint8Array> | null | undefined;
+  /** A GET's raw `payload` query parameter (already URL-decoded), or null. */
+  payloadQuery?: string | null;
   allowedOrigins: string[];
   maxBodyBytes?: number;
 }): Promise<RpcBoundaryDecision> {
@@ -115,6 +167,15 @@ export async function secureRpcRequest(input: {
   }
 
   if (!BODY_METHODS.has(input.method.toUpperCase())) {
+    // No body to bound. A GET carries its input in the `payload` query
+    // parameter, which the framework parses before any validator too (an
+    // empty parameter is its "no input" case, as it is here).
+    if (
+      input.payloadQuery &&
+      !isJsonObjectDocument(encodeUtf8.encode(input.payloadQuery))
+    ) {
+      return { kind: "reject", response: invalidPayloadResponse() };
+    }
     return { kind: "pass", bytes: null };
   }
 
@@ -126,6 +187,18 @@ export async function secureRpcRequest(input: {
   const read = await readBodyWithLimit(input.body, maxBodyBytes);
   if (!read.ok) {
     return { kind: "reject", response: payloadTooLargeResponse() };
+  }
+  // 3. What was read must be JSON before the framework parses it. A body is
+  //    optional: no body and no `application/json` declaration is the
+  //    framework's own "no input" case. Anything else — a declared JSON body
+  //    (even an empty one), or bytes under any other content type — must be
+  //    a well-formed JSON object.
+  const jsonBody = declaresJsonBody(headers);
+  if (
+    (jsonBody || read.bytes.byteLength > 0) &&
+    !(jsonBody && isJsonObjectDocument(read.bytes))
+  ) {
+    return { kind: "reject", response: invalidPayloadResponse() };
   }
   return { kind: "pass", bytes: read.bytes };
 }
@@ -139,6 +212,7 @@ export default defineEventHandler(async (event) => {
     method: event.req.method ?? "GET",
     headers: event.req.headers,
     body: event.req.body,
+    payloadQuery: event.url.searchParams.get(PAYLOAD_QUERY_PARAMETER),
     allowedOrigins: allowedOrigins(),
   });
   if (decision.kind === "reject") {

@@ -22,6 +22,7 @@ import {
   enforceRateLimits,
   guardMutation,
   throwUnlessSurfaceReady,
+  withErrorBoundary,
 } from "../auth/guard";
 import { getAuthInstance } from "../auth/instance";
 import { unauthenticatedError, type Envelope } from "../envelope";
@@ -58,14 +59,14 @@ async function currentBillingUser(): Promise<BillingUser | null> {
 
 /** `billing.status` (GET, cloud only): mirror status, period end, cancel flag. */
 export const getBillingStatusFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<Envelope<BillingStatusView>> => {
+  withErrorBoundary(async (): Promise<Envelope<BillingStatusView>> => {
     await throwUnlessSurfaceReady("billing");
     const user = await currentBillingUser();
     if (!user) {
       return unauthenticatedError();
     }
     return getBillingStatusForUser(user);
-  },
+  }),
 );
 
 /**
@@ -76,19 +77,23 @@ export const getBillingStatusFn = createServerFn({ method: "GET" }).handler(
  */
 export const createCheckoutSessionFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d)
-  .handler(async ({ data }): Promise<Envelope<HostedRedirectView>> => {
-    await guardMutation("billing");
-    const user = await currentBillingUser();
-    if (!user) {
-      return unauthenticatedError();
-    }
-    const inputError = validateCheckoutInput(data);
-    if (inputError) {
-      return inputError;
-    }
-    await enforceRateLimits("billing-checkout", user.id);
-    return createCheckoutSessionForUser(user, data);
-  });
+  .handler(
+    withErrorBoundary(
+      async ({ data }): Promise<Envelope<HostedRedirectView>> => {
+        await guardMutation("billing");
+        const user = await currentBillingUser();
+        if (!user) {
+          return unauthenticatedError();
+        }
+        const inputError = validateCheckoutInput(data);
+        if (inputError) {
+          return inputError;
+        }
+        await enforceRateLimits("billing-checkout", user.id);
+        return createCheckoutSessionForUser(user, data);
+      },
+    ),
+  );
 
 /**
  * `billing.portal` (POST, cloud only): hosted Stripe Billing Portal URL with
@@ -96,19 +101,23 @@ export const createCheckoutSessionFn = createServerFn({ method: "POST" })
  */
 export const createPortalSessionFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d)
-  .handler(async ({ data }): Promise<Envelope<HostedRedirectView>> => {
-    await guardMutation("billing");
-    const user = await currentBillingUser();
-    if (!user) {
-      return unauthenticatedError();
-    }
-    const validated = validatePortalInput(data);
-    if ("ok" in validated && !validated.ok) {
-      return validated;
-    }
-    await enforceRateLimits("billing-portal", user.id);
-    return createPortalSessionForUser(user, data);
-  });
+  .handler(
+    withErrorBoundary(
+      async ({ data }): Promise<Envelope<HostedRedirectView>> => {
+        await guardMutation("billing");
+        const user = await currentBillingUser();
+        if (!user) {
+          return unauthenticatedError();
+        }
+        const validated = validatePortalInput(data);
+        if ("ok" in validated && !validated.ok) {
+          return validated;
+        }
+        await enforceRateLimits("billing-portal", user.id);
+        return createPortalSessionForUser(user, data);
+      },
+    ),
+  );
 
 /**
  * Checkout return verification (POST, cloud only): verifies Checkout session
@@ -116,16 +125,20 @@ export const createPortalSessionFn = createServerFn({ method: "POST" })
  */
 export const verifyCheckoutReturnFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d)
-  .handler(async ({ data }): Promise<Envelope<VerifyCheckoutOutcome>> => {
-    await guardMutation("billing");
-    const user = await currentBillingUser();
-    if (!user) {
-      return unauthenticatedError();
-    }
-    const validated = validateVerifyCheckoutInput(data);
-    if ("ok" in validated && !validated.ok) {
-      return validated;
-    }
-    await enforceRateLimits("billing-verify", user.id);
-    return verifyCheckoutReturnForUser(user, data);
-  });
+  .handler(
+    withErrorBoundary(
+      async ({ data }): Promise<Envelope<VerifyCheckoutOutcome>> => {
+        await guardMutation("billing");
+        const user = await currentBillingUser();
+        if (!user) {
+          return unauthenticatedError();
+        }
+        const validated = validateVerifyCheckoutInput(data);
+        if ("ok" in validated && !validated.ok) {
+          return validated;
+        }
+        await enforceRateLimits("billing-verify", user.id);
+        return verifyCheckoutReturnForUser(user, data);
+      },
+    ),
+  );

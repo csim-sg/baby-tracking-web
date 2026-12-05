@@ -2,6 +2,14 @@
 services:
   toddlebook:
     ports: !reset []
+    environment:
+      # Issue #34: exactly one trusted proxy hop (Traefik on the ingress
+      # network) sits in front of the app. Rate-limit client addresses are
+      # read from this many X-Forwarded-For entries from the RIGHT, so a
+      # client-supplied value cannot select its per-IP bucket. Leave unset
+      # (0) wherever the app is reached directly; see
+      # src/server/auth/README.md "Trusted proxies and client IPs".
+      TRUST_PROXY_HOPS: "1"
     networks:
       - ingress-network
     labels:

@@ -16,6 +16,15 @@
  * `Response`s (fail-closed 503/404, 403 origin, 429 rate limit) because the
  * router/SSR layer must send those statuses verbatim.
  *
+ * Typed errors (issue #34): this module keeps NO private copy of the
+ * envelope — the types, codes and builders come from src/server/envelope.ts
+ * (the one code→status table), every envelope-returning handler runs inside
+ * `withErrorBoundary` (an unexpected exception becomes the typed INTERNAL /
+ * DEPENDENCY_UNAVAILABLE envelope — never the raw error), and every handler
+ * that reads a payload property first gates it with `payloadRejection` (a
+ * null/array/primitive/unknown-key payload from a direct RPC call answers
+ * VALIDATION instead of throwing).
+ *
  * Non-disclosure rules (FR-05/AC): duplicate email answers with the SAME
  * generic response shape for every signup in the current mode — the
  * verification-mode shape is the library's own generic duplicate response
@@ -35,11 +44,22 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import {
+  forbiddenError as forbiddenResult,
+  internalError,
+  unauthenticatedError,
+  validationError as validationResult,
+  type Envelope,
+} from "../envelope";
+import { payloadRejection } from "../../domain/care-values";
+import {
   applyAuthSetCookies,
+  dependencyFailedSurfaceResponse,
   emailVerificationCurrentlyRequired,
   enforceRateLimits,
   guardMutation,
   setDocumentSecurityHeaders,
+  withErrorBoundary,
+  withErrorBoundaryOr,
 } from "./guard";
 import { classifyAuthFailure } from "./auth-failure";
 import { appUrl, getAuthInstance } from "./instance";
@@ -48,41 +68,32 @@ import { changePasswordAndRevokeAll } from "./password-change";
 import { normalizeEmail, looksLikeEmail } from "./email";
 import { readRuntimeConfig } from "../runtime-config";
 
-type EnvelopeError = {
-  code:
-    | "UNAUTHENTICATED"
-    | "FORBIDDEN"
-    | "NOT_FOUND"
-    | "CONFLICT"
-    | "VALIDATION"
-    | "LIMIT"
-    | "RATE_LIMITED"
-    | "DEPENDENCY_UNAVAILABLE"
-    | "INTERNAL";
-  message: string;
-  fields?: Record<string, string>;
-};
-
-export type Envelope<T> =
-  { ok: true; data: T } | { ok: false; error: EnvelopeError };
-
 export type SessionView = {
   user: { id: string; email: string; emailVerified: boolean };
   session: { expiresAt: string };
 } | null;
 
+/** VALIDATION with the standard form message (the shared builder). */
 function validationError(fields: Record<string, string>): Envelope<never> {
-  return {
-    ok: false,
-    error: { code: "VALIDATION", message: "Please check the form.", fields },
-  };
+  return validationResult(fields);
 }
 
+/** INTERNAL with the generic retry message. */
 function genericError(): Envelope<never> {
-  return {
-    ok: false,
-    error: { code: "INTERNAL", message: "Something went wrong. Try again." },
-  };
+  return internalError();
+}
+
+/**
+ * Issue #34: gates a validator-cast payload before any property access. A
+ * direct RPC call can deliver null, an array, a primitive or an unknown
+ * key; each answers VALIDATION (TR-12) instead of a TypeError.
+ */
+function payloadGate(
+  data: unknown,
+  allowed: readonly string[],
+): Envelope<never> | null {
+  const rejection = payloadRejection(data, allowed);
+  return rejection ? validationError({ [rejection.field]: rejection.problem }) : null;
 }
 
 /**
@@ -95,23 +106,11 @@ function authErrorEnvelope(
 ): Envelope<never> {
   switch (classifyAuthFailure(statusName)) {
     case "invalid_credentials":
-      return {
-        ok: false,
-        error: {
-          code: "UNAUTHENTICATED",
-          message: "Invalid email or password.",
-        },
-      };
+      return unauthenticatedError("Invalid email or password.");
     case "email_not_verified":
-      return {
-        ok: false,
-        error: {
-          code: "FORBIDDEN",
-          message: "Please verify your email before signing in.",
-        },
-      };
+      return forbiddenResult("Please verify your email before signing in.");
     case "error":
-      return { ok: false, error: { code: "INTERNAL", message: fallback } };
+      return internalError(fallback);
   }
 }
 
@@ -160,7 +159,7 @@ async function readSession(): Promise<SessionView> {
 
 /** The current session view, or null. Server-side only (DB-backed). */
 export const getSession = createServerFn({ method: "GET" }).handler(
-  async (): Promise<SessionView> => readSession(),
+  withErrorBoundaryOr(async (): Promise<SessionView> => readSession(), () => null),
 );
 
 /** Derived auth capabilities for pages (booleans only — never env values). */
@@ -169,9 +168,13 @@ export type AuthFlags = {
 };
 
 export const getAuthFlags = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AuthFlags> => ({
-    verificationRequired: emailVerificationCurrentlyRequired(),
-  }),
+  withErrorBoundaryOr(
+    async (): Promise<AuthFlags> => ({
+      verificationRequired: emailVerificationCurrentlyRequired(),
+    }),
+    // Fail closed: the stricter answer if the flag itself cannot be read.
+    () => ({ verificationRequired: true }),
+  ),
 );
 
 /**
@@ -194,32 +197,40 @@ export type AppGate =
     };
 
 export const getAppGate = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AppGate> => {
-    // Readiness/launch gating happens in the request middleware
-    // (src/server/digital-request-middleware.ts); this function resolves the
-    // SESSION boundary only. The TR-14 headers are applied by the middleware.
-    setDocumentSecurityHeaders("app");
-    const session = await readSession();
-    if (!session) {
-      return { kind: "unauthenticated" };
-    }
-    const verificationRequired = emailVerificationCurrentlyRequired();
-    if (verificationRequired && !session.user.emailVerified) {
-      return { kind: "unverified", email: session.user.email };
-    }
-    // Entitlement at the boundary (FR-27/FR-33): a locked/non-paying
-    // account is refused any data surface — including through an existing
-    // session captured before the transition (defense in depth; the
-    // transition itself already revoked the session rows server-side).
-    const { resolveAccess } = await import("../billing/entitlement");
-    if ((await resolveAccess(session.user.id)) === "locked") {
-      logEvent("entitlement.denied", { surface: "app", access: "locked" });
-      return { kind: "locked" };
-    }
-    const config = readRuntimeConfig();
-    const billingEnabled = config.mode.known && config.mode.value === "cloud";
-    return { kind: "ok", session, verificationRequired, billingEnabled };
-  },
+  withErrorBoundaryOr(
+    async (): Promise<AppGate> => {
+      // Readiness/launch gating happens in the nitro digital gate; this
+      // function resolves the SESSION boundary only.
+      setDocumentSecurityHeaders("app");
+      const session = await readSession();
+      if (!session) {
+        return { kind: "unauthenticated" };
+      }
+      const verificationRequired = emailVerificationCurrentlyRequired();
+      if (verificationRequired && !session.user.emailVerified) {
+        return { kind: "unverified", email: session.user.email };
+      }
+      // Entitlement at the boundary (FR-27/FR-33): a locked/non-paying
+      // account is refused any data surface — including through an existing
+      // session captured before the transition (defense in depth; the
+      // transition itself already revoked the session rows server-side).
+      const { resolveAccess } = await import("../billing/entitlement");
+      if ((await resolveAccess(session.user.id)) === "locked") {
+        logEvent("entitlement.denied", { surface: "app", access: "locked" });
+        return { kind: "locked" };
+      }
+      const config = readRuntimeConfig();
+      const billingEnabled = config.mode.known && config.mode.value === "cloud";
+      return { kind: "ok", session, verificationRequired, billingEnabled };
+    },
+    // A dependency that fails while the gate is being resolved (the mirror
+    // read, a session lookup) fails closed exactly as an unready surface
+    // does: the gate's own 503, never a half-decided gate and never the
+    // raw error (issue #34).
+    async () => {
+      throw await dependencyFailedSurfaceResponse("app");
+    },
+  ),
 );
 
 // ---------------------------------------------------------------------------
@@ -242,8 +253,12 @@ export type SignUpResult = Envelope<{
  */
 export const signUp = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string; password?: string })
-  .handler(async ({ data }): Promise<SignUpResult> => {
+  .handler(withErrorBoundary(async ({ data }): Promise<SignUpResult> => {
     await guardMutation();
+    const gate = payloadGate(data, ["email", "password"]);
+    if (gate) {
+      return gate;
+    }
     const email = normalizeInputEmail(data.email);
     const password = typeof data.password === "string" ? data.password : "";
     const fields: Record<string, string> = {};
@@ -300,7 +315,7 @@ export const signUp = createServerFn({ method: "POST" })
       }
       return genericError();
     }
-  });
+  }));
 
 export type SignInResult = Envelope<{ email: string }>;
 
@@ -315,8 +330,12 @@ export type SignInResult = Envelope<{ email: string }>;
  */
 export const signIn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string; password?: string })
-  .handler(async ({ data }): Promise<SignInResult> => {
+  .handler(withErrorBoundary(async ({ data }): Promise<SignInResult> => {
     await guardMutation();
+    const gate = payloadGate(data, ["email", "password"]);
+    if (gate) {
+      return gate;
+    }
     const email = normalizeInputEmail(data.email);
     const password = typeof data.password === "string" ? data.password : "";
     const fields: Record<string, string> = {};
@@ -370,13 +389,13 @@ export const signIn = createServerFn({ method: "POST" })
       logEvent("auth.signin_failed", { reason: "error" });
       return genericError();
     }
-  });
+  }));
 
 export type SignOutResult = Envelope<{ signedOut: boolean }>;
 
 /** Sign out the current session (FR-08): cookie cleared, session row deleted. */
 export const signOut = createServerFn({ method: "POST" }).handler(
-  async (): Promise<SignOutResult> => {
+  withErrorBoundary(async (): Promise<SignOutResult> => {
     await guardMutation();
     const auth = getAuthInstance();
     try {
@@ -389,14 +408,14 @@ export const signOut = createServerFn({ method: "POST" }).handler(
     } catch {
       return genericError();
     }
-  },
+  }),
 );
 
 export type SignOutAllResult = Envelope<{ revoked: boolean }>;
 
 /** Sign out ALL sessions (FR-08) via the library's `revokeSessions` (F8). */
 export const signOutAll = createServerFn({ method: "POST" }).handler(
-  async (): Promise<SignOutAllResult> => {
+  withErrorBoundary(async (): Promise<SignOutAllResult> => {
     await guardMutation();
     const auth = getAuthInstance();
     try {
@@ -409,7 +428,7 @@ export const signOutAll = createServerFn({ method: "POST" }).handler(
     } catch {
       return genericError();
     }
-  },
+  }),
 );
 
 export type ForgotPasswordResult = Envelope<{
@@ -425,8 +444,12 @@ export type ForgotPasswordResult = Envelope<{
  */
 export const forgotPassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string })
-  .handler(async ({ data }): Promise<ForgotPasswordResult> => {
+  .handler(withErrorBoundary(async ({ data }): Promise<ForgotPasswordResult> => {
     await guardMutation();
+    const gate = payloadGate(data, ["email"]);
+    if (gate) {
+      return gate;
+    }
     const email = normalizeInputEmail(data.email);
     if (!looksLikeEmail(email)) {
       return validationError({ email: "Enter a valid email address." });
@@ -464,7 +487,7 @@ export const forgotPassword = createServerFn({ method: "POST" })
           "If an account exists for that email, a reset link has been sent. The link works once and expires in 60 minutes.",
       },
     };
-  });
+  }));
 
 export type ResetPasswordResult = Envelope<{ reset: boolean }>;
 
@@ -481,8 +504,12 @@ export type ResetPasswordResult = Envelope<{ reset: boolean }>;
  */
 export const resetPassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { token?: string; newPassword?: string })
-  .handler(async ({ data }): Promise<ResetPasswordResult> => {
+  .handler(withErrorBoundary(async ({ data }): Promise<ResetPasswordResult> => {
     await guardMutation();
+    const gate = payloadGate(data, ["token", "newPassword"]);
+    if (gate) {
+      return gate;
+    }
     const token = typeof data.token === "string" ? data.token : "";
     const newPassword =
       typeof data.newPassword === "string" ? data.newPassword : "";
@@ -520,7 +547,7 @@ export const resetPassword = createServerFn({ method: "POST" })
       }
       return genericError();
     }
-  });
+  }));
 
 export type ChangePasswordResult = Envelope<{ changed: boolean }>;
 
@@ -538,8 +565,12 @@ export const changePassword = createServerFn({ method: "POST" })
   .validator(
     (d: unknown) => d as { currentPassword?: string; newPassword?: string },
   )
-  .handler(async ({ data }): Promise<ChangePasswordResult> => {
+  .handler(withErrorBoundary(async ({ data }): Promise<ChangePasswordResult> => {
     await guardMutation();
+    const gate = payloadGate(data, ["currentPassword", "newPassword"]);
+    if (gate) {
+      return gate;
+    }
     const currentPassword =
       typeof data.currentPassword === "string" ? data.currentPassword : "";
     const newPassword =
@@ -587,43 +618,49 @@ export const changePassword = createServerFn({ method: "POST" })
       }
       return genericError();
     }
-  });
+  }));
 
 export type VerifyEmailResult = Envelope<{ verified: boolean }>;
 
 /** Verification-link completion (FR-06): consumes the 24 h single token. */
 export const verifyEmailToken = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { token?: string })
-  .handler(async ({ data }): Promise<VerifyEmailResult> => {
-    await guardMutation();
-    const token = typeof data.token === "string" ? data.token.trim() : "";
-    if (token === "") {
-      return validationError({ token: "Missing verification token." });
-    }
-    const auth = getAuthInstance();
-    try {
-      const outcome = await auth.api.verifyEmail({
-        query: { token },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      // autoSignInAfterVerification issues the session cookie here.
-      cookiesFromOutcome(outcome);
-      return { ok: true, data: { verified: true } };
-    } catch (error) {
-      const e = error as { status?: string | number; code?: string };
-      if (typeof e.status === "string" || typeof e.status === "number") {
-        return {
-          ok: false,
-          error: {
-            code: "VALIDATION",
-            message: "This verification link is invalid or has expired.",
-          },
-        };
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<VerifyEmailResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["token"]);
+      if (gate) {
+        return gate;
       }
-      return genericError();
-    }
-  });
+      const token = typeof data.token === "string" ? data.token.trim() : "";
+      if (token === "") {
+        return validationError({ token: "Missing verification token." });
+      }
+      const auth = getAuthInstance();
+      try {
+        const outcome = await auth.api.verifyEmail({
+          query: { token },
+          headers: requestHeaders(),
+          returnHeaders: true,
+        });
+        // autoSignInAfterVerification issues the session cookie here.
+        cookiesFromOutcome(outcome);
+        return { ok: true, data: { verified: true } };
+      } catch (error) {
+        const e = error as { status?: string | number; code?: string };
+        if (typeof e.status === "string" || typeof e.status === "number") {
+          return {
+            ok: false,
+            error: {
+              code: "VALIDATION",
+              message: "This verification link is invalid or has expired.",
+            },
+          };
+        }
+        return genericError();
+      }
+    }),
+  );
 
 export type ResendVerificationResult = Envelope<{
   /** Identical whether or not the account exists (non-disclosure). */
@@ -633,29 +670,35 @@ export type ResendVerificationResult = Envelope<{
 /** Verification resend (FR-06 "resends are rate-limited"). */
 export const resendVerification = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string })
-  .handler(async ({ data }): Promise<ResendVerificationResult> => {
-    await guardMutation();
-    const email = normalizeInputEmail(data.email);
-    if (!looksLikeEmail(email)) {
-      return validationError({ email: "Enter a valid email address." });
-    }
-    await enforceRateLimits("verification-resend", email);
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<ResendVerificationResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["email"]);
+      if (gate) {
+        return gate;
+      }
+      const email = normalizeInputEmail(data.email);
+      if (!looksLikeEmail(email)) {
+        return validationError({ email: "Enter a valid email address." });
+      }
+      await enforceRateLimits("verification-resend", email);
 
-    const auth = getAuthInstance();
-    try {
-      await auth.api.sendVerificationEmail({
-        body: { email, callbackURL: "/" },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-    } catch {
-      // Swallowed: generic response regardless of existence/state.
-    }
-    return {
-      ok: true,
-      data: {
-        message:
-          "If an unverified account exists for that email, a new verification link has been sent.",
-      },
-    };
-  });
+      const auth = getAuthInstance();
+      try {
+        await auth.api.sendVerificationEmail({
+          body: { email, callbackURL: "/" },
+          headers: requestHeaders(),
+          returnHeaders: true,
+        });
+      } catch {
+        // Swallowed: generic response regardless of existence/state.
+      }
+      return {
+        ok: true,
+        data: {
+          message:
+            "If an unverified account exists for that email, a new verification link has been sent.",
+        },
+      };
+    }),
+  );

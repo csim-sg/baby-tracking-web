@@ -41,7 +41,11 @@
  * correlates it with the request line.
  */
 
-import type { Envelope } from "../envelope";
+import {
+  forbiddenError,
+  paymentRequiredError,
+  type Envelope,
+} from "../envelope";
 import { logEvent } from "../observability/logger";
 import { readRuntimeConfig } from "../runtime-config";
 import { billingNow } from "./billing-clock";
@@ -125,21 +129,13 @@ export async function requireCareAccess(
   }
   logEvent("entitlement.denied", { surface: "care", access: kind });
   if (kind === "billing_only") {
-    return {
-      ok: false,
-      error: {
-        code: "PAYMENT_REQUIRED",
-        message: "A subscription is required to use the care log.",
-      },
-    };
+    return paymentRequiredError(
+      "A subscription is required to use the care log.",
+    );
   }
-  return {
-    ok: false,
-    error: {
-      code: "FORBIDDEN",
-      message: "This account no longer has subscription access.",
-    },
-  };
+  return forbiddenError(
+    "This account no longer has subscription access.",
+  );
 }
 
 /**
@@ -156,13 +152,9 @@ export async function requireSettingsAccess(
   const kind = await resolveAccess(userId, now);
   if (kind === "locked") {
     logEvent("entitlement.denied", { surface: "settings", access: "locked" });
-    return {
-      ok: false,
-      error: {
-        code: "FORBIDDEN",
-        message: "This account no longer has subscription access.",
-      },
-    };
+    return forbiddenError(
+      "This account no longer has subscription access.",
+    );
   }
   return null;
 }

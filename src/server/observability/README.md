@@ -150,6 +150,7 @@ middleware runs, so they get neither the header nor an `http.request` line.
 | `export.created` | info | — | the export handler, on a 200 | exports |
 | `export.too_large` | warn | — | the export handler, on a 413 | — |
 | `export.failed` | error | `code` | the export handler, when generation fails (503) | — |
+| `server_function.failed` | error | `code` | a server function's error boundary, when an unexpected exception was answered with a generic result (#34) | unexpected server-function failures |
 | `account.deleted` | info | — | #31's user-initiated deletion flow, once its deletion has COMMITTED, inside the request that asked for it | account deletions (user-initiated) |
 | `migration.completed` | info | `migrations`, `latest` | `npm run migrate` | migration version |
 | `migration.failed` | error | `code`, `file` | `npm run migrate` | — |
@@ -193,6 +194,10 @@ What selected fields mean:
   `AUTH_RUNNER_FAILED`, `CONNECT_FAILED`, `APPLICATION_MIGRATION_FAILED`.
 - `code` of `auth.library_log`: `config_warning`, `sign_in_rejected`,
   `mail_send_failed`, `other`.
+- `code` of `server_function.failed`: the envelope code the client received
+  — `INTERNAL`, or `DEPENDENCY_UNAVAILABLE` (a connection failure or an
+  unavailable-retryable PostgreSQL class). It is the whole record of the
+  exception: no class, message, SQLSTATE, statement, parameter or stack.
 - `config_problems` names configuration VARIABLES (`DATABASE_URL: not set`),
   never a value.
 
@@ -402,22 +407,43 @@ tracing dependency is declared (guarded — see Tests).
 
 ## Known non-JSON lines
 
-On the server, only the framework's own two banner lines (Nitro's "Listening
-on" at start and "Server closed" at shutdown) are not JSON. Nothing under
-`src/` calls `console.*` or writes to a process stream except the logger
-(guarded).
+On the server, only the framework's own banner line (Nitro's "Listening on"
+at start, and "Server closed" at shutdown) is not JSON. Nothing under `src/`
+calls `console.*` or writes to a process stream except the logger (guarded).
 
-One path does not go through the logger, and is recorded so the claim above
-is not read as covering it: a process-level fault. An uncaught exception or
-an unhandled rejection is reported by Node itself on stderr, with the
-error's message and stack — and a message can quote a data value (a
-database constraint detail does). The handlers under `src/` catch their own
-errors and answer sanitized envelopes, so this is reached only by a defect;
-but nothing installs a `uncaughtException` / `unhandledRejection` hook.
-Whether the process should replace Node's report with a data-free event —
-and what it should then do to the process, since a hook also changes how a
-fault terminates it — is an error-handling decision (#34), not a logging
-one.
+Two paths do not go through the logger. Both are recorded so the claim above
+is not read as covering them; #34 measured both on the built server.
+
+- **A framework deserialization failure (a caller can trigger it).** The RPC
+  boundary (`handlers/security-middleware.ts`, #34) requires every RPC
+  document — a request body, or a GET's `payload` parameter — to be a
+  well-formed JSON object before the framework parses it, so a malformed,
+  empty or non-object document is answered with the typed 422 and writes
+  nothing anywhere. A JSON object that is not a valid framework
+  serialization still reaches the framework's deserializer, which does not
+  catch its own failure: the framework answers its generic 500 and reports
+  the raw error with `console.error` — a stack trace of about 1.3 KB on
+  stderr, one per request. That error carries no request data (a forged
+  document with a canary is sent by `scripts/e2e/security.mjs`, which
+  proves the canary absent from the response and from both streams), so it
+  breaks the one-record-per-line shape, not the redaction rule. Closing it
+  needs either the framework's own deserializer at the boundary — a
+  dependency this repository does not declare — or routing the framework's
+  `console.error` into the catalog; both are left as a recorded decision
+  on #34.
+- **A process-level fault.** An uncaught exception or an unhandled
+  rejection is caught by the Nitro node preset, which installs both hooks
+  as the built entry loads (`trapUnhandledErrors` in
+  `.output/server/index.mjs`): it prints the raw error with
+  `console.error` — message and stack, and a message can quote a data value
+  (a database constraint detail does) — and the process keeps running,
+  where Node on its own would exit. The handlers under `src/` catch their
+  own errors, so this is reached only by a defect. #34's decision is to
+  leave both halves as they are: replacing the report means removing a hook
+  the framework installs, which no test can observe on the built server;
+  and making the process exit instead would turn any latent fault into a
+  restart a caller can trigger, which nothing rules out. The SPEC sets no
+  requirement on either.
 
 `npm run migrate` is an operator command, not the server: it prints its own
 progress lines (`migrate: …`) for a person at a shell, plus one JSON
@@ -523,10 +549,12 @@ as the operator typed it — input at a local shell, not a server line.
       that it came from a trusted proxy — correct behind a proxy that owns
       the header, and a caller's choice of identity anywhere else. (This is
       an authorization question, not a logging one; it is listed because it
-      was found on the same path.)
-    - A process-level fault (see Known non-JSON lines): Node's own report of
-      an uncaught exception or unhandled rejection carries the error message
-      verbatim, and no hook replaces it.
+      was found on the same path.) *Resolved by #34: the address is the
+      socket peer unless `TRUST_PROXY_HOPS` names the proxies in front of
+      the app, and then the entry the nearest one appended (see Trusted
+      proxies and client IPs in `src/server/auth/README.md`).*
+    - A process-level fault (see Known non-JSON lines). *Decided by #34 —
+      left as it is, with the measured behaviour recorded there.*
 
 ## Tests
 

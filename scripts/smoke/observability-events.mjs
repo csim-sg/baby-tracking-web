@@ -605,15 +605,21 @@ async function scenarioSelfhost({ newPage, pool }) {
     JSON.stringify(limited ? eventsOf(limited.lines).map(shape) : reasons),
   );
   if (limited) {
-    // The limiter's 429 travels inside the server function's HTTP 200 as an
-    // error envelope — which is why the event, not the status, is the
-    // counter for refused sign-ins.
+    // The limiter's 429 travels inside a server function — and since #34
+    // the guard marks it, so it IS the wire status (before #34 the
+    // framework reconciled a thrown Response to HTTP 200). The request line
+    // carries the same 429: the SPEC's "rate limit exceeded → 429" reaches
+    // the caller and the log alike.
     check(
-      "the rate-limited attempt has its own request line (answered 200)",
-      limited.lines[0]?.event === "http.request" &&
+      "the rate-limited attempt is HTTP 429 on the wire and has its own request line (answered 429)",
+      limited.status === 429 &&
+        limited.lines[0]?.event === "http.request" &&
         limited.lines[0].request_id === limited.requestId &&
-        limited.lines[0].status === 200,
-      JSON.stringify(shape(limited.lines[0] ?? {})),
+        limited.lines[0].status === 429,
+      JSON.stringify({
+        wire: limited.status,
+        line: shape(limited.lines[0] ?? {}),
+      }),
     );
   }
 

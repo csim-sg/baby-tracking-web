@@ -54,11 +54,26 @@ import tailwindcss from "@tailwindcss/vite";
 //   the endpoint is gated only by its own flag. The GET document carries
 //   no-store/no-referrer via the /marketing/** route rules below, and
 //   /marketing/** never loads GTM (the root render flag is `/`-only).
+// - RPC boundary (issue #34): `/_serverFn/**` is the server-function mount.
+//   `security-middleware.ts` runs directly behind the request log, ahead of
+//   the digital gate and before the framework parses a body — so every
+//   rejection it answers is still inside the request scope and gets its
+//   `http.request` line — to decide same-origin from the APP_URL allowlist
+//   (typed 403) and to enforce the TR-12 64 KB body bound at read time
+//   (declared over-length rejected unread; otherwise a hard cumulative cap
+//   on the raw stream). The framework reads the request body before any
+//   validator or handler runs, so a bound checked inside a handler was never
+//   a boundary. Non-RPC paths return `undefined` immediately.
 const serverHandlers = [
   {
     route: "/**",
     middleware: true,
     handler: "./src/server/handlers/request-log-middleware.ts",
+  },
+  {
+    route: "/**",
+    middleware: true,
+    handler: "./src/server/handlers/security-middleware.ts",
   },
   {
     route: "/**",
@@ -86,66 +101,34 @@ const serverHandlers = [
   },
 ];
 
-// TR-14 security headers for the digital documents the renderer serves (the
-// renderer does not forward SSR-set headers, so static route rules carry
-// them). `/` and free paths are unaffected.
-const digitalSecurityHeaders = {
+// TR-14 security headers. The renderer does not forward SSR-set headers,
+// so static route rules carry them. Issue #34 makes this ONE application-
+// wide rule: "The app MUST send" nosniff, the referrer policy and frame
+// denial (SPEC TR-14), and the measured #24–#29 build left the free page,
+// unknown paths, the server-function RPC mount, the webhook/API namespace
+// and the health endpoints without all three. The headers never reach the
+// document: the free sheet's parity baseline is unaffected (verified by
+// `npm run parity:verify`) and `strict-origin-when-cross-origin` is the
+// browsers' own default referrer policy.
+const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "X-Frame-Options": "DENY",
 };
-const digitalSecurityRouteRules: Record<
-  string,
-  { headers: Record<string, string> }
-> = Object.fromEntries(
-  (
-    [
-      "/app",
-      "/app/**",
-      "/sign-in",
-      "/sign-up",
-      "/forgot-password",
-      "/reset-password",
-      "/verify-email",
-    ] as const
-  )
-    .map(
-      (route) =>
-        [
-          route,
-          { headers: digitalSecurityHeaders as Record<string, string> },
-        ] as [string, { headers: Record<string, string> }],
-    )
-    .concat([
-      // /app/billing (issue #30): cloud-only subscription/checkout surface
-      // must never be cached by proxies or browsers (carries account status
-      // and checkout return handling).
-      [
-        "/app/billing",
-        {
-          headers: {
-            "Cache-Control": "no-store",
-            ...digitalSecurityHeaders,
-          },
-        },
-      ],
-      // /marketing/** (issue #53): the renderer does not forward SSR-set
-      // headers, so the login-free withdrawal documents carry no-store +
-      // no-referrer (plus nosniff/DENY) as static route rules. The token
-      // arrives in a query/form value no cache or referrer may retain.
-      [
-        "/marketing/**",
-        {
-          headers: {
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-          },
-        },
-      ],
-    ]),
-);
+const securityRouteRules: Record<string, { headers: Record<string, string> }> = {
+  "/**": { headers: securityHeaders },
+  // /marketing/** (issue #53): the login-free withdrawal documents carry
+  // no-store + no-referrer (plus nosniff/DENY). The token arrives in a
+  // query/form value no cache or referrer may retain.
+  "/marketing/**": {
+    headers: {
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+    },
+  },
+};
 
 export default defineConfig({
   plugins: [
@@ -153,7 +136,7 @@ export default defineConfig({
     nitro({
       preset: "node-server",
       handlers: serverHandlers,
-      routeRules: digitalSecurityRouteRules,
+      routeRules: securityRouteRules,
       // The repo-root index.html (a SPEC-001 artifact) makes nitro default to
       // its generic renderer template, which streams only the SSR response
       // BODY — every document and server-function response would leave the

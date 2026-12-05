@@ -39,6 +39,10 @@
 import { defineEventHandler } from "nitro/h3";
 
 import { requestOrigin, originIsAllowed } from "../auth/origin";
+import {
+  resolveClientIp,
+  trustedProxyHops,
+} from "../auth/client-ip";
 import { getDatabasePool } from "../db/pool";
 import { marketingEnabled } from "../marketing/flags";
 import {
@@ -108,19 +112,21 @@ export async function readBodyTextWithLimit(
 }
 
 /**
- * Client IP for rate limiting — the same trust model as
- * src/server/auth/guard.ts (first X-Forwarded-For entry behind the proxy;
- * unidentifiable clients share one bucket).
+ * Client IP for rate limiting, resolved through the shared trusted-proxy
+ * model (src/server/auth/client-ip.ts — issue #34): with the default
+ * `TRUST_PROXY_HOPS=0` the direct peer is the client and
+ * `X-Forwarded-For` is ignored, so a spoofed header cannot mint fresh
+ * per-IP buckets. `peerAddress` is the server request's own address.
  */
-export function clientIpFromHeaders(headers: Headers): string {
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) {
-      return first;
-    }
-  }
-  return "unidentified";
+export function clientIpFromHeaders(
+  headers: Headers,
+  peerAddress?: unknown,
+): string {
+  return resolveClientIp({
+    peerAddress,
+    forwardedFor: headers.get("x-forwarded-for"),
+    hops: trustedProxyHops(),
+  });
 }
 
 /**
@@ -205,7 +211,10 @@ export default defineEventHandler(async (event) => {
   return handleWithdrawalRequest({
     method,
     headers: event.req.headers,
-    ip: clientIpFromHeaders(event.req.headers),
+    ip: clientIpFromHeaders(
+      event.req.headers,
+      event.req.context?.clientAddress ?? event.req.ip,
+    ),
     body: method === "POST" ? event.req.body : null,
   });
 });

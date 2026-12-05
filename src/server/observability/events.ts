@@ -41,6 +41,9 @@
  *   name instead.
  * - Requests: the route TEMPLATE (closed set — a raw path, id, date, query
  *   string or token never reaches a log), the method, the status.
+ * - Server functions: the envelope CODE the error boundary answered with
+ *   (`server_function.failed`, issue #34) — never the exception's class,
+ *   message, SQLSTATE or stack.
  * - Deletion: the event NAME alone. `account.deleted` is written by #31's
  *   user-initiated flow, once its deletion has COMMITTED and inside the
  *   request that asked for it — never a user id or an email, and never for
@@ -217,6 +220,19 @@ export const LIBRARY_LOG_CODES = [
   "other",
 ] as const;
 
+/**
+ * What a server function's error boundary answered an unexpected exception
+ * with (issue #34; SPEC §Error Handling "Save failure … log a sanitized
+ * error"): the envelope code the client received, and nothing else. The
+ * exception's class, message, SQLSTATE and stack never reach the log — a
+ * database error's message carries the statement and its bound parameters.
+ * `request_id` is what ties the line to its request and route template.
+ */
+export const SERVER_FUNCTION_FAILURE_CODES = [
+  "INTERNAL",
+  "DEPENDENCY_UNAVAILABLE",
+] as const;
+
 export type SignInFailureReason = (typeof SIGN_IN_FAILURE_REASONS)[number];
 export type WebhookFailureReason = (typeof WEBHOOK_FAILURE_REASONS)[number];
 export type WebhookOutcomeToken = (typeof WEBHOOK_OUTCOMES)[number];
@@ -225,6 +241,8 @@ export type EntitlementAccess = (typeof ENTITLEMENT_ACCESS)[number];
 export type PlanPriceProblemToken = (typeof PLAN_PRICE_PROBLEMS)[number];
 export type MigrationFailureCode = (typeof MIGRATION_FAILURE_CODES)[number];
 export type LibraryLogCode = (typeof LIBRARY_LOG_CODES)[number];
+export type ServerFunctionFailureCode =
+  (typeof SERVER_FUNCTION_FAILURE_CODES)[number];
 export type DependencyNameToken = (typeof DEPENDENCY_NAMES)[number];
 
 /**
@@ -293,6 +311,13 @@ export interface LogEventFields {
   "export.created": Record<never, never>;
   "export.too_large": Record<never, never>;
   "export.failed": { code: "GENERATION_FAILED" };
+  /**
+   * A server function's error boundary answered an unexpected exception with
+   * a typed, generic result (issue #34). A handler's own handled outcomes —
+   * a VALIDATION or NOT_FOUND envelope — are not failures and write nothing;
+   * this is the sanitized error line the SPEC's save-failure row asks for.
+   */
+  "server_function.failed": { code: ServerFunctionFailureCode };
   "account.deleted": Record<never, never>;
   "migration.completed": { migrations: number; latest: string };
   "migration.failed": { code: MigrationFailureCode; file?: string };
@@ -490,6 +515,11 @@ export const EVENT_SPECS = {
     defaultLevel: "error",
     levels: ["error"],
     fields: { code: enumRule(["GENERATION_FAILED"]) },
+  },
+  "server_function.failed": {
+    defaultLevel: "error",
+    levels: ["error"],
+    fields: { code: enumRule(SERVER_FUNCTION_FAILURE_CODES) },
   },
   "account.deleted": {
     defaultLevel: "info",

@@ -3,8 +3,13 @@
 // ADR-002 §1 control 1).
 //
 // Registered as a nitro MIDDLEWARE (`middleware: true`, route "/**" —
-// vite.config.ts) BEFORE the digital gate, so it runs before the framework's
-// server-function handler. That ordering is the point: the framework parses
+// vite.config.ts) directly BEHIND the request log (issue #33) and ahead of
+// the digital gate, so it runs before the framework's server-function
+// handler. The request log stays outermost on purpose: it opens the request
+// scope, so every rejection answered here is still inside it and gets its
+// `http.request` line (status 403/422, route template `/_serverFn/$id`).
+//
+// The position ahead of the framework is the point: the framework parses
 // the request body (`request.json()` / `formData()`) BEFORE any validator,
 // middleware or handler runs, so a bound checked inside a handler only
 // rejects after the whole body has been buffered and parsed, and a chunked
@@ -85,16 +90,19 @@ export async function secureRpcRequest(input: {
   const maxBodyBytes = input.maxBodyBytes ?? MAX_BODY_BYTES;
 
   if (input.allowedOrigins.length > 0) {
-    // Same precedence as the framework's CSRF check, so this boundary never
-    // rejects a request the stack accepted before: a browser's
-    // `Sec-Fetch-Site` cannot be set from a page and, when present, decides
-    // alone (`same-origin` only) — a user agent or extension that strips
-    // Referer still sends it. Without it, the `Origin` (or the `Referer`
-    // origin) must be in the APP_URL allowlist; missing means rejected.
+    // The SAME precedence as the framework's default CSRF check, step for
+    // step, so this boundary and the layer behind it never disagree about
+    // a request: a browser's `Sec-Fetch-Site` cannot be set from a page and,
+    // when present, decides alone (`same-origin` only — compared exactly, as
+    // the framework does; a user agent or extension that strips `Referer`
+    // still sends it). Without it, the `Origin` (or the `Referer` origin)
+    // must be in the APP_URL allowlist; missing means rejected. The one
+    // deliberate difference: the allowlist is the CONFIGURED origin, not
+    // the request's own `Host`-derived origin (ADR-002 §1 control 1).
     const secFetchSite = headers.get("sec-fetch-site");
     const allowed =
       secFetchSite !== null
-        ? secFetchSite.trim().toLowerCase() === "same-origin"
+        ? secFetchSite === "same-origin"
         : originInAllowlist(requestOrigin(headers), input.allowedOrigins);
     if (!allowed) {
       return {

@@ -142,14 +142,21 @@ describe("secureRpcRequest — same-origin at the RPC boundary", () => {
         })
       ).kind,
     ).toBe("pass");
-    expect(
-      (
-        await secureRpcRequest({
-          ...post({ "sec-fetch-site": "SAME-ORIGIN", origin: "https://evil.example" }),
-          body: null,
-        })
-      ).kind,
-    ).toBe("pass");
+    // Compared EXACTLY, as the framework's own CSRF check compares it: the
+    // header is a lowercase token by specification, and a value the
+    // framework would refuse must not slip past this boundary only to be
+    // answered by its bare `403 Forbidden` instead of the typed envelope.
+    for (const value of ["SAME-ORIGIN", "Same-Origin"]) {
+      expect(
+        (
+          await secureRpcRequest({
+            ...post({ "sec-fetch-site": value, origin: APP }),
+            body: null,
+          })
+        ).kind,
+        JSON.stringify(value),
+      ).toBe("reject");
+    }
     // Anything else is refused even with an otherwise allowed Origin.
     for (const value of ["cross-site", "same-site", "none", "x", ""]) {
       expect(

@@ -21,10 +21,12 @@
  *   `throwEnvelope` delivers a guard's envelope with its SPEC status;
  * - the per-IP rate-limit key is resolved through the trusted-proxy model
  *   (`./client-ip`), never through the first `X-Forwarded-For` entry;
- * - `withErrorBoundary` turns an unexpected exception inside an
- *   envelope-returning handler into the typed `INTERNAL` /
- *   `DEPENDENCY_UNAVAILABLE` envelope, so a database error (statement text,
- *   bound parameters) never reaches the client.
+ * - `withErrorBoundary` / `withErrorBoundaryOr` turn an unexpected exception
+ *   inside ANY server-function handler into a typed, generic result — the
+ *   `INTERNAL` / `DEPENDENCY_UNAVAILABLE` envelope, or the handler's own
+ *   fail-closed value — and one sanitized `server_function.failed` line
+ *   through issue #33's catalog, so a database error (statement text, bound
+ *   parameters, stack) reaches neither the client nor the console.
  *
  * The same-origin and body-bound decisions are ALSO enforced before this
  * module runs, at the RPC boundary in `handlers/security-middleware.ts`
@@ -53,6 +55,8 @@ import {
   type Envelope,
   type ErrorEnvelope,
 } from "../envelope";
+import { logEvent } from "../observability/logger";
+import type { ServerFunctionFailureCode } from "../observability/events";
 import { getDigitalReadiness } from "../readiness";
 import { emailVerificationRequired } from "./mailer";
 import {
@@ -133,6 +137,35 @@ export async function throwUnlessSurfaceReady(
     status,
     headers: jsonHeaders(),
   });
+}
+
+/**
+ * The fail-closed answer for a digital surface whose dependency failed
+ * MID-REQUEST (issue #34) — the fallback of a gate view's error boundary.
+ * The status is 503 whatever a fresh readiness evaluation says: it may
+ * still read "ready" for the instant between its own probe and the failure,
+ * and a surface that just failed must not serve. The body is the gate's own
+ * when it names the failure, and otherwise the gate's generic reason.
+ */
+export async function dependencyFailedSurfaceResponse(
+  surface: DigitalSurface,
+): Promise<Response> {
+  const readiness = await getDigitalReadiness();
+  const { status, body } = gateResponseFor(surface, readiness);
+  const failed = status === 503;
+  markResponseStatus(503);
+  return new Response(
+    JSON.stringify(
+      failed
+        ? body
+        : {
+            error: "digital_unavailable",
+            detail: "digital dependencies are not ready",
+            checks: readiness.checks,
+          },
+    ),
+    { status: 503, headers: jsonHeaders() },
+  );
 }
 
 /**
@@ -338,17 +371,34 @@ const PG_UNAVAILABLE_SQLSTATES = new Set([
 ]);
 
 /**
+ * The sanitized record of one unexpected exception: the envelope code the
+ * client receives, through the structured catalog (issue #33) — nothing
+ * about the exception itself. This is the "log a sanitized error" of SPEC
+ * §Error Handling's save-failure row.
+ */
+function reportServerFunctionFailure(code: ServerFunctionFailureCode): void {
+  logEvent("server_function.failed", { code });
+}
+
+/** The envelope code an unexpected exception is answered with. */
+function failureCodeOf(error: unknown): ServerFunctionFailureCode {
+  return isDependencyOutage(error) ? "DEPENDENCY_UNAVAILABLE" : "INTERNAL";
+}
+
+/**
  * Wraps an envelope-returning server-function handler so an unexpected
  * exception can never leave the server: a guard's `Response` (fail-closed
  * 503/404, 403, 429) passes through untouched, and any other thrown value
  * becomes the typed `DEPENDENCY_UNAVAILABLE` or `INTERNAL` envelope — a
  * generic message, never the error text (a database error carries the
- * statement and its bound parameters; SPEC §Error Handling "log a
- * sanitized error"). Applied to every handler whose result is an
- * `Envelope<…>` (asserted by tests/unit/security-boundaries.test.ts).
+ * statement and its bound parameters) — plus one `server_function.failed`
+ * line. Applied to every handler whose result is an `Envelope<…>` (asserted
+ * by tests/unit/security-boundaries.test.ts).
  *
- * This boundary deliberately performs no logging: structured, redacted
- * logging is issue #33's module and may hook the marked line below.
+ * Why a boundary at all: left to escape, the exception reaches the
+ * framework's generic error path, which serializes the error to the client
+ * AND reports it with `console.error` — the raw message and stack on
+ * stderr, outside the structured log and its redaction.
  */
 export function withErrorBoundary<Ctx, T>(
   handler: (ctx: Ctx) => Promise<Envelope<T>>,
@@ -360,11 +410,37 @@ export function withErrorBoundary<Ctx, T>(
       if (error instanceof Response) {
         throw error;
       }
-      // #33: the structured, redacted "server function failed" event goes
-      // here (error CLASS only — never message, stack or request data).
-      return isDependencyOutage(error)
+      const code = failureCodeOf(error);
+      reportServerFunctionFailure(code);
+      return code === "DEPENDENCY_UNAVAILABLE"
         ? dependencyUnavailableError()
         : internalError();
+    }
+  };
+}
+
+/**
+ * The same boundary for a handler whose result is NOT an envelope (the GET
+ * views): an unexpected exception answers `fallback(code)` — the handler's
+ * own fail-closed value, or a gate `Response` it throws — after the same
+ * `server_function.failed` line. Without it the framework's generic error
+ * path answers for the handler, with the raw error on the wire and on
+ * stderr.
+ */
+export function withErrorBoundaryOr<Ctx, T>(
+  handler: (ctx: Ctx) => Promise<T>,
+  fallback: (code: ServerFunctionFailureCode) => T | Promise<T>,
+): (ctx: Ctx) => Promise<T> {
+  return async (ctx: Ctx): Promise<T> => {
+    try {
+      return await handler(ctx);
+    } catch (error) {
+      if (error instanceof Response) {
+        throw error;
+      }
+      const code = failureCodeOf(error);
+      reportServerFunctionFailure(code);
+      return fallback(code);
     }
   };
 }

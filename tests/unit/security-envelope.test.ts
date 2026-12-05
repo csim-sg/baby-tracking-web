@@ -9,7 +9,16 @@
 // <nickname>,<timestamp>,<id>,<user id>`. The boundary now turns every
 // unexpected exception into the typed INTERNAL / DEPENDENCY_UNAVAILABLE
 // envelope with a generic message.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The gate fallback reads the live readiness; this file pins that value
+// rather than touching a database or the environment. Everything else the
+// module exports stays real (a module in guard's graph registers a check).
+vi.mock("../../src/server/readiness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/server/readiness")>()),
+  getDigitalReadiness: vi.fn(),
+}));
+import { getDigitalReadiness, type DigitalReadiness } from "../../src/server/readiness";
 
 import {
   conflictError,
@@ -30,13 +39,16 @@ import {
   type EnvelopeErrorCode,
 } from "../../src/server/envelope";
 import {
+  dependencyFailedSurfaceResponse,
   forbiddenEnvelope,
   isDependencyOutage,
   markResponseStatus,
   rateLimitEnvelope,
   throwEnvelope,
   withErrorBoundary,
+  withErrorBoundaryOr,
 } from "../../src/server/auth/guard";
+import { resetLogSink, setLogSink } from "../../src/server/observability/logger";
 
 /** The SPEC §Contracts status table, transcribed. */
 const SPEC_TABLE: Record<EnvelopeErrorCode, number> = {
@@ -51,6 +63,15 @@ const SPEC_TABLE: Record<EnvelopeErrorCode, number> = {
   DEPENDENCY_UNAVAILABLE: 503,
   INTERNAL: 500,
 };
+
+// Every boundary in this file writes a `server_function.failed` line
+// through the structured logger; nothing from a unit run goes to stdout.
+beforeEach(() => {
+  setLogSink(() => {});
+});
+afterEach(() => {
+  resetLogSink();
+});
 
 describe("ENVELOPE_ERROR_STATUS (SPEC §Contracts code → status)", () => {
   it("maps every code to the SPEC status — no code missing, none extra", () => {
@@ -366,5 +387,214 @@ describe("withErrorBoundary (the server-function error boundary)", () => {
       return Promise.reject(new Error("boom"));
     });
     expect((await handled({})).ok).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The sanitized error line (SPEC §Error Handling "Save failure … log a
+// sanitized error"; issue #33's catalog, issue #34's emitter)
+// ---------------------------------------------------------------------------
+
+/** Captures the logger's lines for one test. */
+function captureLog(): { lines: () => Array<Record<string, unknown>>; raw: () => string } {
+  const lines: string[] = [];
+  setLogSink((line) => {
+    lines.push(line);
+  });
+  return {
+    lines: () => lines.map((line) => JSON.parse(line) as Record<string, unknown>),
+    raw: () => lines.join("\n"),
+  };
+}
+
+describe("server_function.failed — the one line an unexpected exception writes", () => {
+  it("carries the envelope code the client received, and the SPEC field set before it", async () => {
+    const log = captureLog();
+    const result = await withErrorBoundary(async () => {
+      throw drizzleQueryError({ code: "22P02", message: 'invalid input syntax for type uuid: "aaaa"' });
+    })({});
+    const [record, ...rest] = log.lines();
+    expect(rest).toEqual([]);
+    expect(Object.keys(record!).slice(0, 9)).toEqual([
+      "timestamp",
+      "level",
+      "event",
+      "request_id",
+      "mode",
+      "route_template",
+      "method",
+      "status",
+      "duration_ms",
+    ]);
+    expect(record).toMatchObject({
+      level: "error",
+      event: "server_function.failed",
+      code: "INTERNAL",
+    });
+    // The line says exactly what the client was told — and nothing else.
+    expect(Object.keys(record!).slice(9)).toEqual(["code"]);
+    expect(!result.ok && result.error.code).toBe("INTERNAL");
+  });
+
+  it("names an outage DEPENDENCY_UNAVAILABLE — matching the envelope", async () => {
+    const log = captureLog();
+    const result = await withErrorBoundary(async () => {
+      throw { code: "ECONNREFUSED", address: "10.1.2.3", port: 5432 };
+    })({});
+    expect(!result.ok && result.error.code).toBe("DEPENDENCY_UNAVAILABLE");
+    expect(log.lines()).toMatchObject([
+      { event: "server_function.failed", code: "DEPENDENCY_UNAVAILABLE" },
+    ]);
+  });
+
+  it("carries no part of the exception: no message, SQL, parameter, code or stack", async () => {
+    const log = captureLog();
+    await withErrorBoundary(async () => {
+      throw drizzleQueryError({
+        code: "22P02",
+        message: 'invalid input syntax for type uuid: "LeakyNickname"',
+        stack: "Error: LeakyNickname\n    at updateChild (children.ts:1:1)",
+      });
+    })({});
+    const raw = log.raw();
+    expect(raw).not.toMatch(
+      /LeakyNickname|Failed query|params|child_profile|22P02|updateChild|children\.ts|invalid input syntax/u,
+    );
+  });
+
+  it("writes NOTHING for the outcomes a handler reports itself", async () => {
+    const log = captureLog();
+    await withErrorBoundary(async () => notFoundError())({});
+    await withErrorBoundary(async () => validationError({ nickname: "1–40" }))({});
+    await withErrorBoundary(async () => ({ ok: true as const, data: 1 }))({});
+    expect(log.lines()).toEqual([]);
+  });
+
+  it("writes nothing when a guard's Response passes through — that is a logged HTTP status, not a failure", async () => {
+    const log = captureLog();
+    await expect(
+      withErrorBoundary(async (): Promise<never> => {
+        throw new Response("{}", { status: 429 });
+      })({}),
+    ).rejects.toBeInstanceOf(Response);
+    expect(log.lines()).toEqual([]);
+  });
+});
+
+describe("withErrorBoundaryOr (the boundary for a handler that does not return an envelope)", () => {
+  it("returns the handler's own result untouched, and writes nothing", async () => {
+    type View = { id: number; kind: "ok" } | { kind: "unavailable" };
+    const log = captureLog();
+    const handled = withErrorBoundaryOr(
+      async (ctx: { id: number }): Promise<View> => ({ id: ctx.id, kind: "ok" }),
+      (): View => ({ kind: "unavailable" }),
+    );
+    expect(await handled({ id: 7 })).toEqual({ id: 7, kind: "ok" });
+    expect(log.lines()).toEqual([]);
+  });
+
+  it("answers an unexpected exception with the handler's fail-closed value, after the line", async () => {
+    const log = captureLog();
+    const handled = withErrorBoundaryOr(
+      async (): Promise<string | null> => {
+        throw new TypeError("Cannot read properties of undefined (reading 'x')");
+      },
+      () => null,
+    );
+    expect(await handled({})).toBeNull();
+    expect(log.lines()).toMatchObject([
+      { event: "server_function.failed", code: "INTERNAL" },
+    ]);
+  });
+
+  it("hands the fallback the SAME code the line carries", async () => {
+    const seen: string[] = [];
+    const handled = withErrorBoundaryOr(
+      async (): Promise<never> => {
+        throw { code: "08006" };
+      },
+      (code) => {
+        seen.push(code);
+        return "unavailable";
+      },
+    );
+    expect(await handled({})).toBe("unavailable");
+    expect(seen).toEqual(["DEPENDENCY_UNAVAILABLE"]);
+  });
+
+  it("lets the fallback throw a gate Response (a view that must fail closed with a status)", async () => {
+    const gate = new Response('{"error":"digital_unavailable"}', { status: 503 });
+    const handled = withErrorBoundaryOr(
+      async (): Promise<{ kind: "ok" }> => {
+        throw new Error("mirror read failed");
+      },
+      () => {
+        throw gate;
+      },
+    );
+    let thrown: unknown = null;
+    try {
+      await handled({});
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(gate);
+  });
+
+  it("rethrows a guard's Response untouched, without a line", async () => {
+    const log = captureLog();
+    const gate = new Response("{}", { status: 503 });
+    const handled = withErrorBoundaryOr(
+      async (): Promise<never> => {
+        throw gate;
+      },
+      () => "unreachable",
+    );
+    await expect(handled({})).rejects.toBe(gate);
+    expect(log.lines()).toEqual([]);
+  });
+});
+
+describe("dependencyFailedSurfaceResponse (the gate view's fail-closed answer)", () => {
+  const readiness = (patch: Partial<DigitalReadiness>): DigitalReadiness => ({
+    mode: "selfhost",
+    digitalEnabled: true,
+    launchDisabled: false,
+    configValid: true,
+    ready: false,
+    problems: [{ variable: "DATABASE_URL", detail: "database unreachable" }],
+    checks: [{ name: "database", status: "fail", detail: "unreachable" }],
+    ...patch,
+  });
+
+  it("is always 503 with the gate's JSON body and no-store", async () => {
+    vi.mocked(getDigitalReadiness).mockResolvedValue(readiness({}));
+    const response = await dependencyFailedSurfaceResponse("app");
+    expect(response.status).toBe(503);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ error: "digital_unavailable" });
+  });
+
+  it("stays 503 even when a fresh readiness still reads ready (the race it exists for)", async () => {
+    vi.mocked(getDigitalReadiness).mockResolvedValue(
+      readiness({ ready: true, problems: [], checks: [{ name: "database", status: "ok", detail: "ok" }] }),
+    );
+    const response = await dependencyFailedSurfaceResponse("app");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "digital_unavailable",
+      detail: "digital dependencies are not ready",
+      checks: [{ name: "database", status: "ok", detail: "ok" }],
+    });
+  });
+
+  it("never answers 404 for a launch-disabled surface — a failure is a 503", async () => {
+    vi.mocked(getDigitalReadiness).mockResolvedValue(
+      readiness({ launchDisabled: true, problems: [] }),
+    );
+    const response = await dependencyFailedSurfaceResponse("app");
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toBe("digital_unavailable");
   });
 });

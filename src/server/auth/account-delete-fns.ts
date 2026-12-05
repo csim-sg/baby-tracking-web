@@ -23,7 +23,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { requireSettingsAccess } from "../billing/entitlement";
 import { getDatabasePool } from "../db/pool";
-import { unauthenticatedError, type Envelope } from "../envelope";
+import {
+  forbiddenError,
+  unauthenticatedError,
+  type Envelope,
+} from "../envelope";
 import { readRuntimeConfig } from "../runtime-config";
 import {
   deleteOwnedAccount,
@@ -35,6 +39,8 @@ import {
   enforceRateLimits,
   guardMutation,
   throwUnlessSurfaceReady,
+  withErrorBoundary,
+  withErrorBoundaryOr,
 } from "./guard";
 import { appUrlIsHttps, getAuthInstance } from "./instance";
 
@@ -71,59 +77,64 @@ async function clearAuthSessionCookies(): Promise<void> {
 
 /**
  * Returns derived booleans for the `/app/settings` account-deletion section
- * (never exposes env values, Stripe IDs, or secrets).
+ * (never exposes env values, Stripe IDs, or secrets). Every refusal is the
+ * same `null` — the section is then not rendered — and so is a dependency
+ * that fails while the context is resolved (issue #34: the section never
+ * renders on a half-read context, and the raw error never escapes).
  */
 export const getAccountDeleteContextFn = createServerFn({
   method: "GET",
-}).handler(async (): Promise<AccountDeleteContext | null> => {
-  await throwUnlessSurfaceReady("app");
-  const auth = getAuthInstance();
-  let session: Awaited<ReturnType<typeof auth.api.getSession>>;
-  try {
-    session = await auth.api.getSession({ headers: requestHeaders() });
-  } catch {
-    return null;
-  }
-  if (!session?.user) {
-    return null;
-  }
-  if (emailVerificationCurrentlyRequired() && !session.user.emailVerified) {
-    return null;
-  }
-  const denial = await requireSettingsAccess(session.user.id);
-  if (denial) {
-    return null;
-  }
-
-  const runtime = readRuntimeConfig();
-  const isSelfHost = runtime.mode.known && runtime.mode.value === "selfhost";
-  let hasNonTerminalSubscription = false;
-
-  if (runtime.mode.known && runtime.mode.value === "cloud") {
-    const { isNonTerminalSubscriptionStatus } = await import(
-      "../billing/cancel-subscription"
-    );
-    const rows = await getDatabasePool().query<{
-      status: string;
-      stripe_subscription_id: string | null;
-    }>(
-      `SELECT "status", "stripe_subscription_id" FROM "subscription" WHERE "user_id" = $1 LIMIT 1`,
-      [session.user.id],
-    );
-    const row = rows.rows[0];
-    if (row && row.stripe_subscription_id !== null) {
-      hasNonTerminalSubscription = isNonTerminalSubscriptionStatus(row.status);
+}).handler(
+  withErrorBoundaryOr(async (): Promise<AccountDeleteContext | null> => {
+    await throwUnlessSurfaceReady("app");
+    const auth = getAuthInstance();
+    let session: Awaited<ReturnType<typeof auth.api.getSession>>;
+    try {
+      session = await auth.api.getSession({ headers: requestHeaders() });
+    } catch {
+      return null;
     }
-  }
+    if (!session?.user) {
+      return null;
+    }
+    if (emailVerificationCurrentlyRequired() && !session.user.emailVerified) {
+      return null;
+    }
+    const denial = await requireSettingsAccess(session.user.id);
+    if (denial) {
+      return null;
+    }
 
-  return {
-    recentlyAuthenticated: isSessionRecentlyAuthenticated(
-      new Date(session.session.createdAt),
-    ),
-    isSelfHost,
-    hasNonTerminalSubscription,
-  };
-});
+    const runtime = readRuntimeConfig();
+    const isSelfHost = runtime.mode.known && runtime.mode.value === "selfhost";
+    let hasNonTerminalSubscription = false;
+
+    if (runtime.mode.known && runtime.mode.value === "cloud") {
+      const { isNonTerminalSubscriptionStatus } = await import(
+        "../billing/cancel-subscription"
+      );
+      const rows = await getDatabasePool().query<{
+        status: string;
+        stripe_subscription_id: string | null;
+      }>(
+        `SELECT "status", "stripe_subscription_id" FROM "subscription" WHERE "user_id" = $1 LIMIT 1`,
+        [session.user.id],
+      );
+      const row = rows.rows[0];
+      if (row && row.stripe_subscription_id !== null) {
+        hasNonTerminalSubscription = isNonTerminalSubscriptionStatus(row.status);
+      }
+    }
+
+    return {
+      recentlyAuthenticated: isSessionRecentlyAuthenticated(
+        new Date(session.session.createdAt),
+      ),
+      isSelfHost,
+      hasNonTerminalSubscription,
+    };
+  }, () => null),
+);
 
 /**
  * `account.delete`: re-authenticated immediate account deletion (FR-10/FR-11).
@@ -132,52 +143,50 @@ export const getAccountDeleteContextFn = createServerFn({
  */
 export const deleteAccountFn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d)
-  .handler(async ({ data }): Promise<Envelope<{ deleted: true }>> => {
-    await guardMutation("app");
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<Envelope<{ deleted: true }>> => {
+      await guardMutation("app");
 
-    const auth = getAuthInstance();
-    let session: Awaited<ReturnType<typeof auth.api.getSession>>;
-    try {
-      session = await auth.api.getSession({ headers: requestHeaders() });
-    } catch {
-      return unauthenticatedError();
-    }
-    if (!session?.user) {
-      return unauthenticatedError();
-    }
-    if (emailVerificationCurrentlyRequired() && !session.user.emailVerified) {
-      return {
-        ok: false,
-        error: {
-          code: "FORBIDDEN",
-          message: "Please verify your email before managing your account.",
-        },
-      };
-    }
+      const auth = getAuthInstance();
+      let session: Awaited<ReturnType<typeof auth.api.getSession>>;
+      try {
+        session = await auth.api.getSession({ headers: requestHeaders() });
+      } catch {
+        return unauthenticatedError();
+      }
+      if (!session?.user) {
+        return unauthenticatedError();
+      }
+      if (emailVerificationCurrentlyRequired() && !session.user.emailVerified) {
+        return forbiddenError(
+          "Please verify your email before managing your account.",
+        );
+      }
 
-    // FR-11: settings (including deletion) remain reachable for `full` and
-    // `billing_only` accounts; locked/non-paying accounts have NO exception.
-    const denial = await requireSettingsAccess(session.user.id);
-    if (denial) {
-      return denial;
-    }
+      // FR-11: settings (including deletion) remain reachable for `full` and
+      // `billing_only` accounts; locked/non-paying accounts have NO exception.
+      const denial = await requireSettingsAccess(session.user.id);
+      if (denial) {
+        return denial;
+      }
 
-    await enforceRateLimits("account-delete", session.user.email);
+      await enforceRateLimits("account-delete", session.user.email);
 
-    const parsed = parseAccountDeleteInput(data);
-    if (!parsed.ok) {
-      return parsed.error;
-    }
+      const parsed = parseAccountDeleteInput(data);
+      if (!parsed.ok) {
+        return parsed.error;
+      }
 
-    const result = await deleteOwnedAccount({
-      userId: session.user.id,
-      sessionCreatedAt: new Date(session.session.createdAt),
-      confirm: parsed.value.confirm,
-      password: parsed.value.password,
-    });
+      const result = await deleteOwnedAccount({
+        userId: session.user.id,
+        sessionCreatedAt: new Date(session.session.createdAt),
+        confirm: parsed.value.confirm,
+        password: parsed.value.password,
+      });
 
-    if (result.ok) {
-      await clearAuthSessionCookies();
-    }
-    return result;
-  });
+      if (result.ok) {
+        await clearAuthSessionCookies();
+      }
+      return result;
+    }),
+  );

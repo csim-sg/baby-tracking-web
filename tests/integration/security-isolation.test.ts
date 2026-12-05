@@ -21,9 +21,14 @@
 import { createHmac, randomInt, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { setLogSink } from "../../src/server/observability/logger";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const describeDb = TEST_DATABASE_URL ? describe : describe.skip;
+
+// A quiet logger sink BEFORE the handlers load: the billing clock writes its
+// boot event at import, and nothing from a test run belongs on stdout.
+setLogSink(() => {});
 
 // A self-host instance without SMTP (verification disabled), pinned
 // BEFORE the modules under test are imported.
@@ -102,7 +107,14 @@ const {
   updateEntryFn,
   deleteEntryFn,
 } = await import("../../src/server/care/entries-fns");
-const { signIn, signOutAll } = await import("../../src/server/auth/fns");
+const { signIn, signOutAll, getAppGate } = await import("../../src/server/auth/fns");
+const {
+  deleteAccountFn,
+  getAccountDeleteContextFn,
+} = await import("../../src/server/auth/account-delete-fns");
+const { ACCOUNT_DELETE_CONFIRMATION } = await import(
+  "../../src/server/auth/account-delete"
+);
 const { getAuthInstance } = await import("../../src/server/auth/instance");
 const { MAX_BODY_BYTES } = await import("../../src/server/body-limit");
 const { handleStripeWebhookRequest } = await import(
@@ -454,7 +466,11 @@ const CLOUD_ENV = {
   STRIPE_API_BASE: "http://127.0.0.1:9",
 };
 
-/** Everything `console` and the process streams emit while active. */
+/**
+ * Everything `console`, the process streams AND the structured logger emit
+ * while active. The logger is the one legitimate writer (issue #33), so its
+ * sink is captured directly; the spies stay to catch a rogue direct write.
+ */
 function captureOutput(): { text: () => string; stop: () => void } {
   const chunks: string[] = [];
   const record = (parts: unknown[]) =>
@@ -471,10 +487,15 @@ function captureOutput(): { text: () => string; stop: () => void } {
   }) as typeof process.stdout.write;
   const stdout = vi.spyOn(process.stdout, "write").mockImplementation(write);
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation(write);
+  setLogSink((line) => {
+    record([line]);
+  });
   return {
     text: () => chunks.join("\n"),
     stop: () => {
       for (const spy of [...spies, stdout, stderr]) spy.mockRestore();
+      // Back to the quiet sink: nothing from a test run reaches stdout.
+      setLogSink(() => {});
     },
   };
 }
@@ -1311,11 +1332,26 @@ describeDb("security hardening (#34) — through the real server-function handle
       for (const leak of [token, "leak-probe", "child_profile", "Probe kid", account.email]) {
         expect(wire).not.toContain(leak);
       }
-      // Nothing about the failure was written to the console or the streams.
+      // Nothing about the failure was written to the console or the streams
+      // — except the ONE sanitized line the SPEC's save-failure row asks for
+      // ("log a sanitized error"), through issue #33's catalog.
       const logged = output.text();
       for (const leak of [token, "leak-probe", "Probe kid", account.email]) {
         expect(logged).not.toContain(leak);
       }
+      expectNoInternalLeak(logged);
+      const lines = logged.split("\n").filter((line) => line !== "");
+      expect(lines).toHaveLength(1);
+      // `route_template` / `method` are `null` HERE: the request scope that
+      // fills them is opened by the request-log middleware on the real
+      // server, which this in-process harness does not run — the built-server
+      // evidence (scripts/e2e/security.mjs) is where the correlation is read
+      // back by request id.
+      expect(JSON.parse(lines[0]!) as Record<string, unknown>).toMatchObject({
+        level: "error",
+        event: "server_function.failed",
+        code: "INTERNAL",
+      });
       expect(
         await rowCount("child_profile", '"user_id" = $1', [account.id]),
       ).toBe(0);
@@ -1346,10 +1382,145 @@ describeDb("security hardening (#34) — through the real server-function handle
         "That service is temporarily unavailable. Try again shortly.",
       );
       expect(JSON.stringify(outcome)).not.toContain(token);
-      expect(output.text()).not.toContain(token);
+      const logged = output.text();
+      expect(logged).not.toContain(token);
+      expectNoInternalLeak(logged);
+      // The sanitized line names the same class the client received.
+      expect(JSON.parse(logged.trim()) as Record<string, unknown>).toMatchObject({
+        event: "server_function.failed",
+        code: "DEPENDENCY_UNAVAILABLE",
+      });
       expect(
         await rowCount("child_profile", '"user_id" = $1', [account.id]),
       ).toBe(0);
+    });
+  });
+
+  describe("reconciled with #31 — the atomic child delete and account deletion behind the same gates", () => {
+    it("children.delete takes the shared payload gate, then #31's atomic nickname confirmation", async () => {
+      const owner = await seeded("atomicdelete");
+      const before = await ownedState(owner.account.id);
+      const call = (payload: unknown) =>
+        invoke(as(owner.account), () => deleteChildFn({ data: payload }));
+      // The gate: a non-record payload and an unknown key are VALIDATION,
+      // with the same field detail every other operation gives.
+      expect(expectCode(await call(null), "VALIDATION").fields).toEqual({
+        payload: "The request payload must be an object.",
+      });
+      expect(
+        Object.keys(expectCode(await call({ id: owner.child.id, confirm: "x", ownerId: "x" }), "VALIDATION").fields ?? {}),
+      ).toEqual(["ownerId"]);
+      // #31's transaction: a wrong confirmation names the field and leaves
+      // the profile, its log and its entry exactly as they were.
+      const mismatch = expectCode(
+        await call({ id: owner.child.id, confirm: "not the nickname" }),
+        "VALIDATION",
+      );
+      expect(Object.keys(mismatch.fields ?? {})).toEqual(["confirm"]);
+      expect(await ownedState(owner.account.id)).toEqual(before);
+      // A malformed id never reaches the confirmation lookup.
+      expectCode(await call({ id: "0123456789abcdef0123456789abcdef01", confirm: owner.childNickname }), "NOT_FOUND");
+      // The exact nickname deletes the profile and cascades its log and entry.
+      const deleted = await expectData<{ deleted: true }>(
+        as(owner.account),
+        () => deleteChildFn({ data: { id: owner.child.id, confirm: owner.childNickname } }),
+      );
+      expect(deleted).toEqual({ deleted: true });
+      const after = await ownedState(owner.account.id);
+      expect(after.child_profile).toEqual([]);
+      expect(after.day_log).toEqual([]);
+      expect(after.care_entry).toEqual([]);
+      // The template is untouched.
+      expect(after.sheet_template).toEqual([before.sheet_template[0]]);
+    });
+
+    it("the account-deletion context and the gate view answer through the boundary, fail closed", async () => {
+      // Both are GET views returning a plain value, not an envelope.
+      const raw = async (
+        request: Request,
+        run: () => Promise<unknown>,
+      ): Promise<Record<string, unknown>> => {
+        const outcome = await invoke(request, run);
+        if (outcome.kind !== "returned") {
+          throw new Error(`expected a value, got ${JSON.stringify(outcome.kind)}`);
+        }
+        return outcome.value as Record<string, unknown>;
+      };
+      const account = await signUpAccount("ctx");
+      expect(await raw(as(account, { method: "GET" }), () => getAccountDeleteContextFn())).toEqual({
+        recentlyAuthenticated: true,
+        isSelfHost: true,
+        hasNonTerminalSubscription: false,
+      });
+      // No session: the deletion section is simply not rendered.
+      expect(
+        await raw(anonymous({ method: "GET" }), () => getAccountDeleteContextFn()),
+      ).toBeNull();
+      // The gate view resolves the session boundary.
+      expect(await raw(as(account, { method: "GET" }), () => getAppGate())).toMatchObject({
+        kind: "ok",
+        session: { user: { id: account.id, email: account.email } },
+        verificationRequired: false,
+      });
+      const anonymousGate = await raw(
+        anonymous({ method: "GET" }),
+        () => getAppGate(),
+      );
+      expect(anonymousGate.kind).toBe("unauthenticated");
+    });
+
+    it("a deletion whose transaction fails is a typed INTERNAL — the account, its session and its data stay intact", async () => {
+      const account = await signUpAccount("delfailure");
+      await expectData(as(account), () =>
+        createChildFn({ data: { nickname: "Kept kid" } }),
+      );
+      const token = randomUUID();
+      // The failure is scoped to THIS account's rows (WHEN clause).
+      const name = `tests_sec_del_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await pool.query(
+        `CREATE FUNCTION ${name}_raise() RETURNS trigger LANGUAGE plpgsql AS $fn$
+           BEGIN RAISE EXCEPTION 'leak-probe ${token} during "child_profile"' USING ERRCODE = 'P0001'; END; $fn$;`,
+      );
+      await pool.query(
+        `CREATE TRIGGER ${name} BEFORE DELETE ON "child_profile" FOR EACH ROW
+           WHEN (OLD."user_id" = '${account.id}') EXECUTE FUNCTION ${name}_raise();`,
+      );
+      const output = captureOutput();
+      let outcome: Outcome | undefined;
+      try {
+        outcome = await invoke(as(account), () =>
+          deleteAccountFn({
+            data: { confirm: ACCOUNT_DELETE_CONFIRMATION, password: PASSWORD },
+          }),
+        );
+      } finally {
+        output.stop();
+        await pool.query(`DROP TRIGGER IF EXISTS ${name} ON "child_profile"`);
+        await pool.query(`DROP FUNCTION IF EXISTS ${name}_raise()`);
+      }
+      // #31's own fail-closed answer for a failed deletion transaction: a
+      // typed INTERNAL in its words — handled there, so the boundary (and
+      // its failure line) is never reached.
+      const error = expectCode(outcome!, "INTERNAL");
+      expect(error.message).toBe("Could not delete your account. Try again.");
+      for (const text of [JSON.stringify(outcome), output.text()]) {
+        for (const leak of [token, "leak-probe", "child_profile", account.email]) {
+          expect(text).not.toContain(leak);
+        }
+      }
+      expect(output.text()).toBe("");
+      // Rolled back completely: the user, the session and the data are all still there.
+      expect(await rowCount("user", '"id" = $1', [account.id])).toBe(1);
+      expect(await rowCount("session", '"userId" = $1', [account.id])).toBe(1);
+      expect(await rowCount("child_profile", '"user_id" = $1', [account.id])).toBe(1);
+      // Retryable once the dependency recovers: the same request then deletes.
+      const retried = await expectData<{ deleted: true }>(as(account), () =>
+        deleteAccountFn({
+          data: { confirm: ACCOUNT_DELETE_CONFIRMATION, password: PASSWORD },
+        }),
+      );
+      expect(retried).toEqual({ deleted: true });
+      expect(await rowCount("user", '"id" = $1', [account.id])).toBe(0);
     });
   });
 

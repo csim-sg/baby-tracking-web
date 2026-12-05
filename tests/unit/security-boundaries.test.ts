@@ -6,17 +6,27 @@
 // price field) and are meant to protect the functions #30/#31/#33 add.
 //
 //   A  every POST server function guards first (`await guardMutation(...)`)
-//   B  every envelope-returning handler runs inside `withErrorBoundary`
+//   B  every envelope-returning handler runs inside `withErrorBoundary`, and
+//      every OTHER handler inside `withErrorBoundaryOr` with its own
+//      fail-closed value — no server function outside an error boundary,
+//      except two pinned exemptions (B2)
 //   C  a payload property is read only after a record gate
 //   D  the envelope code list exists in exactly one module
 //   E  no Sentry anywhere in the client (package, import, document)
 //   F  GTM exists only in the root document behind the route-aware flag
-//   G  no direct console/stdout logging in request-handling modules
 //   H  no string-built SQL
 //   I  no server function accepts price/amount/currency/customer input
 //   J  the RPC security middleware is registered ahead of the digital gate
 //      and one application-wide route rule carries the TR-14 headers
 //   K  every navigation sink is a local path or passes safeReturnPath
+//
+// Deliberately NOT here, because issue #33 owns it on this base: the guard
+// that nothing under src/ writes to the console or a process stream
+// (`tests/unit/observability-boundaries.test.ts`, with no allowlist — the
+// structured logger is the one writer), and the behavioural mode × route
+// matrix of the GTM flag (the same file). An earlier copy of the console
+// guard carried an allowlist for a boot line that #33 turned into an event;
+// this file's E and F keep only the static half of "no client GTM/Sentry".
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -278,10 +288,25 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
     expect(offenders).toEqual([]);
   });
 
+  it("withErrorBoundaryOr wraps only the OTHER handlers (each with its own fail-closed value)", () => {
+    const wrapped = SERVER_FNS.filter((fn) => fn.wrapper === "withErrorBoundaryOr");
+    expect(wrapped.map((fn) => fn.name).sort()).toEqual([
+      "getAccountDeleteContextFn",
+      "getAppGate",
+      "getAuthFlags",
+      "getMarketingSettings",
+      "getSession",
+      "grantMarketingConsent",
+    ]);
+    // None of them returns an envelope — that is what withErrorBoundary is for.
+    expect(wrapped.filter(returnsEnvelope).map(label)).toEqual([]);
+  });
+
   it("the wrapped set is the whole digital mutation/read surface (not vacuous)", () => {
     const wrapped = SERVER_FNS.filter((fn) => fn.wrapper === "withErrorBoundary");
-    // 9 auth + 4 children + 5 templates + 4 logs + 3 entries.
-    expect(wrapped.length).toBe(25);
+    // 9 auth + 1 account deletion (#31) + 4 children + 5 templates +
+    // 4 logs + 3 entries.
+    expect(wrapped.length).toBe(26);
     for (const expected of [
       "signUp",
       "signIn",
@@ -292,6 +317,7 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
       "changePassword",
       "verifyEmailToken",
       "resendVerification",
+      "deleteAccountFn",
       "listChildrenFn",
       "createChildFn",
       "updateChildFn",
@@ -313,6 +339,81 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// B2 — no server function is left outside an error boundary
+// ---------------------------------------------------------------------------
+
+describe("B2 — every server-function handler runs inside an error boundary", () => {
+  /**
+   * The handlers that may stay unwrapped, each with the reason it cannot
+   * reach a database, a session or a dependency — and the exact imports
+   * that reason rests on. A new server function fails this describe until
+   * it is wrapped, or is added here with a reason its imports still support.
+   */
+  const UNWRAPPED: Record<string, { reason: string; imports: string[] }> = {
+    // The `/` render path: a pure environment read. Importing the boundary
+    // here would pull the database pool and the auth library into `/`
+    // (FR-02; tests/unit/import-boundary.test.ts guards the route side).
+    [join("src", "server", "server-flags.ts")]: {
+      reason: "the `/` render path must stay free of digital imports",
+      imports: ["./analytics-boundary", "./runtime-config"],
+    },
+    // Verifies a signed token and reads one flag. No session, no database.
+    [join("src", "server", "marketing", "withdraw-page.ts")]: {
+      reason: "pure token verification; no I/O",
+      imports: ["./flags", "./tokens"],
+    },
+  };
+
+  it("every handler is wrapped, or is an exemption with a recorded reason", () => {
+    const offenders = SERVER_FNS.filter(
+      (fn) => fn.wrapper === undefined && !(rel(fn.file) in UNWRAPPED),
+    ).map(label);
+    expect(offenders).toEqual([]);
+  });
+
+  it("a wrapper is one of the two boundaries, never some other call", () => {
+    const offenders = SERVER_FNS.filter(
+      (fn) =>
+        fn.wrapper !== undefined &&
+        fn.wrapper !== "withErrorBoundary" &&
+        fn.wrapper !== "withErrorBoundaryOr",
+    ).map(label);
+    expect(offenders).toEqual([]);
+  });
+
+  it("each exemption really imports only what its reason says", () => {
+    for (const [file, exemption] of Object.entries(UNWRAPPED)) {
+      // The exemption must name a server function that exists.
+      expect(SERVER_FNS.some((fn) => rel(fn.file) === file), file).toBe(true);
+      const source = stripComments(readFileSync(join(ROOT, file), "utf8"));
+      const specifiers = [
+        ...source.matchAll(/from\s+["']([^"']+)["']/g),
+        ...source.matchAll(/^\s*import\s+["']([^"']+)["']/gm),
+      ].map((match) => match[1]);
+      expect(specifiers.filter((s) => s?.startsWith(".")), file).toEqual(
+        exemption.imports,
+      );
+    }
+  });
+
+  it("no exemption imports the pool, the auth library or a billing module", () => {
+    for (const file of Object.keys(UNWRAPPED)) {
+      const source = stripComments(readFileSync(join(ROOT, file), "utf8"));
+      expect(source, file).not.toMatch(
+        /server\/db|\/pool"|auth\/instance|better-auth|billing|drizzle-orm|stripe/,
+      );
+    }
+  });
+});
+
+/** Removes block and line comments so prose cannot pass as code. */
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+}
 
 // ---------------------------------------------------------------------------
 // C — payload property access is gated
@@ -497,50 +598,11 @@ describe("F — GTM exists only in the root document, behind the route-aware fla
     expect(guarded).toBe(scriptNodes);
   });
 
-  it("the flag enables GTM for cloud `/` only (route-aware, mode-aware)", () => {
-    const text = readFileSync(
-      join(ROOT, "src", "server", "server-flags.ts"),
-      "utf8",
-    );
-    expect(text).toContain('pathname === "/"');
-    expect(text).toContain('.value === "cloud"');
-    expect(text).toContain("isDigitalPath(pathname)");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// G — no direct logging in request-handling modules
-// ---------------------------------------------------------------------------
-
-describe("G — request-handling server modules perform no direct logging", () => {
-  const ALLOWED: Record<string, number> = {
-    // The single boot line (active/inactive only — never a variable value).
-    [join("src", "server", "billing", "billing-clock.ts")]: 1,
-  };
-
-  it("no console.* or process.stdout/stderr.write outside the allowlist", () => {
-    const offenders: string[] = [];
-    for (const file of SERVER_FILES) {
-      const sourceFile = parse(file);
-      let count = 0;
-      const visit = (node: ts.Node) => {
-        const callee = ts.isCallExpression(node) ? node.expression.getText() : "";
-        if (
-          /^console\.\w+$/.test(callee) ||
-          /^process\.(stdout|stderr)\.write$/.test(callee)
-        ) {
-          count += 1;
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(sourceFile);
-      const allowed = ALLOWED[rel(file)] ?? 0;
-      if (count > allowed) {
-        offenders.push(`${rel(file)}: ${count} > ${allowed}`);
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
+  // The third half of this guard pinned the flag's source text inside
+  // server-flags.ts. Issue #33 moved the decision, unchanged, into the pure
+  // `gtmEnabledForPath` and tests it across the whole mode × route matrix
+  // (`tests/unit/observability-boundaries.test.ts`); a text pin here would
+  // only duplicate that and break on every refactor.
 });
 
 // ---------------------------------------------------------------------------
@@ -555,6 +617,14 @@ describe("H — no string-built SQL (SPEC §Threats: Drizzle parameterization)",
     [join("src", "server", "auth", "rate-limit.ts")]: ["RATE_LIMIT_TABLE"],
     [join("src", "server", "auth", "register-checks.ts")]: ["columns"],
     [join("src", "server", "db", "database-check.ts")]: ["columns"],
+    // #31's locked deletion paths: one fixed column list shared by the
+    // purge's selection and the locked re-read.
+    [join("src", "server", "billing", "cancel-subscription.ts")]: [
+      "SUBSCRIPTION_MIRROR_COLUMNS",
+    ],
+    [join("src", "server", "billing", "retention-purge.ts")]: [
+      "SUBSCRIPTION_MIRROR_COLUMNS",
+    ],
   };
 
   it("no sql.raw and no String.raw", () => {
@@ -619,6 +689,32 @@ describe("H — no string-built SQL (SPEC §Threats: Drizzle parameterization)",
       "utf8",
     );
     expect(rateLimit).toContain('export const RATE_LIMIT_TABLE = "rate_limit";');
+    // #31's column list is a string LITERAL (two concatenated parts), not a
+    // value any caller can influence.
+    const cancel = parse(
+      join(ROOT, "src", "server", "billing", "cancel-subscription.ts"),
+    );
+    const literal = cancel.statements.find(
+      (statement) =>
+        ts.isVariableStatement(statement) &&
+        statement.declarationList.declarations.some(
+          (declaration) =>
+            ts.isIdentifier(declaration.name) &&
+            declaration.name.text === "SUBSCRIPTION_MIRROR_COLUMNS",
+        ),
+    );
+    expect(literal).toBeDefined();
+    const initializer = (
+      (literal as ts.VariableStatement).declarationList.declarations[0]!
+        .initializer as ts.BinaryExpression
+    );
+    expect(initializer.operatorToken.kind).toBe(ts.SyntaxKind.PlusToken);
+    // A string literal or a template literal WITHOUT a substitution: either
+    // way a constant with no hole for a value.
+    const constantString = (node: ts.Expression): boolean =>
+      ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+    expect(constantString(initializer.left)).toBe(true);
+    expect(constantString(initializer.right)).toBe(true);
     for (const file of [
       join(ROOT, "src", "server", "auth", "register-checks.ts"),
       join(ROOT, "src", "server", "db", "database-check.ts"),
@@ -730,23 +826,38 @@ describe("I — no server function accepts price, amount, currency or customer i
 // J — the RPC middleware ordering and the TR-14 route rules
 // ---------------------------------------------------------------------------
 
-describe("J — Nitro wiring: RPC security middleware first, TR-14 rules complete", () => {
+describe("J — Nitro wiring: RPC security middleware ahead of the digital gate, TR-14 rules complete", () => {
   const config = readFileSync(join(ROOT, "vite.config.ts"), "utf8");
 
-  it("the security middleware is registered before the digital gate, both as middleware", () => {
+  it("the three middlewares run in order: request log (#33), security, digital gate", () => {
+    // The request log must be OUTERMOST: it opens the request scope, so a
+    // rejection answered by the security middleware is still inside it and
+    // gets its `http.request` line. The security middleware must precede the
+    // digital gate and the framework's body parse.
     // Indices INSIDE the serverHandlers array (the header comment mentions
-    // both files long before the registration).
+    // all three files long before the registration).
     const arrayStart = config.indexOf("const serverHandlers = [");
     const array = config.slice(arrayStart, config.indexOf("\n];", arrayStart));
-    const security = array.indexOf("security-middleware.ts");
-    const gate = array.indexOf("digital-gate-middleware.ts");
-    expect(security).toBeGreaterThan(0);
-    expect(gate).toBeGreaterThan(security);
+    const at = (file: string) => array.indexOf(file);
+    expect(at("request-log-middleware.ts")).toBeGreaterThan(0);
+    expect(at("security-middleware.ts")).toBeGreaterThan(
+      at("request-log-middleware.ts"),
+    );
+    expect(at("digital-gate-middleware.ts")).toBeGreaterThan(
+      at("security-middleware.ts"),
+    );
     // Each registration object sits between a `{` and its handler file.
     const handlerBlock = (file: string) =>
       array.slice(array.lastIndexOf("{", array.indexOf(file)), array.indexOf(file));
-    expect(handlerBlock("security-middleware.ts")).toContain("middleware: true");
-    expect(handlerBlock("digital-gate-middleware.ts")).toContain("middleware: true");
+    for (const file of [
+      "request-log-middleware.ts",
+      "security-middleware.ts",
+      "digital-gate-middleware.ts",
+    ]) {
+      expect(handlerBlock(file), file).toContain("middleware: true");
+      // Every one of them wraps all paths; none is scoped to a route.
+      expect(handlerBlock(file), file).toContain('route: "/**"');
+    }
   });
 
   it("ONE application-wide route rule carries the TR-14 set — the free page and unknown paths included", () => {

@@ -53,11 +53,13 @@ import {
 import { payloadRejection } from "../../domain/care-values";
 import {
   applyAuthSetCookies,
+  dependencyFailedSurfaceResponse,
   emailVerificationCurrentlyRequired,
   enforceRateLimits,
   guardMutation,
   setDocumentSecurityHeaders,
   withErrorBoundary,
+  withErrorBoundaryOr,
 } from "./guard";
 import { classifyAuthFailure } from "./auth-failure";
 import { appUrl, getAuthInstance } from "./instance";
@@ -157,7 +159,7 @@ async function readSession(): Promise<SessionView> {
 
 /** The current session view, or null. Server-side only (DB-backed). */
 export const getSession = createServerFn({ method: "GET" }).handler(
-  async (): Promise<SessionView> => readSession(),
+  withErrorBoundaryOr(async (): Promise<SessionView> => readSession(), () => null),
 );
 
 /** Derived auth capabilities for pages (booleans only — never env values). */
@@ -166,9 +168,13 @@ export type AuthFlags = {
 };
 
 export const getAuthFlags = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AuthFlags> => ({
-    verificationRequired: emailVerificationCurrentlyRequired(),
-  }),
+  withErrorBoundaryOr(
+    async (): Promise<AuthFlags> => ({
+      verificationRequired: emailVerificationCurrentlyRequired(),
+    }),
+    // Fail closed: the stricter answer if the flag itself cannot be read.
+    () => ({ verificationRequired: true }),
+  ),
 );
 
 /**
@@ -191,32 +197,40 @@ export type AppGate =
     };
 
 export const getAppGate = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AppGate> => {
-    // Readiness/launch gating happens in the request middleware
-    // (src/server/digital-request-middleware.ts); this function resolves the
-    // SESSION boundary only. The TR-14 headers are applied by the middleware.
-    setDocumentSecurityHeaders("app");
-    const session = await readSession();
-    if (!session) {
-      return { kind: "unauthenticated" };
-    }
-    const verificationRequired = emailVerificationCurrentlyRequired();
-    if (verificationRequired && !session.user.emailVerified) {
-      return { kind: "unverified", email: session.user.email };
-    }
-    // Entitlement at the boundary (FR-27/FR-33): a locked/non-paying
-    // account is refused any data surface — including through an existing
-    // session captured before the transition (defense in depth; the
-    // transition itself already revoked the session rows server-side).
-    const { resolveAccess } = await import("../billing/entitlement");
-    if ((await resolveAccess(session.user.id)) === "locked") {
-      logEvent("entitlement.denied", { surface: "app", access: "locked" });
-      return { kind: "locked" };
-    }
-    const config = readRuntimeConfig();
-    const billingEnabled = config.mode.known && config.mode.value === "cloud";
-    return { kind: "ok", session, verificationRequired, billingEnabled };
-  },
+  withErrorBoundaryOr(
+    async (): Promise<AppGate> => {
+      // Readiness/launch gating happens in the nitro digital gate; this
+      // function resolves the SESSION boundary only.
+      setDocumentSecurityHeaders("app");
+      const session = await readSession();
+      if (!session) {
+        return { kind: "unauthenticated" };
+      }
+      const verificationRequired = emailVerificationCurrentlyRequired();
+      if (verificationRequired && !session.user.emailVerified) {
+        return { kind: "unverified", email: session.user.email };
+      }
+      // Entitlement at the boundary (FR-27/FR-33): a locked/non-paying
+      // account is refused any data surface — including through an existing
+      // session captured before the transition (defense in depth; the
+      // transition itself already revoked the session rows server-side).
+      const { resolveAccess } = await import("../billing/entitlement");
+      if ((await resolveAccess(session.user.id)) === "locked") {
+        logEvent("entitlement.denied", { surface: "app", access: "locked" });
+        return { kind: "locked" };
+      }
+      const config = readRuntimeConfig();
+      const billingEnabled = config.mode.known && config.mode.value === "cloud";
+      return { kind: "ok", session, verificationRequired, billingEnabled };
+    },
+    // A dependency that fails while the gate is being resolved (the mirror
+    // read, a session lookup) fails closed exactly as an unready surface
+    // does: the gate's own 503, never a half-decided gate and never the
+    // raw error (issue #34).
+    async () => {
+      throw await dependencyFailedSurfaceResponse("app");
+    },
+  ),
 );
 
 // ---------------------------------------------------------------------------

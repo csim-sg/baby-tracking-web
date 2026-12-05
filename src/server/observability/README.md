@@ -150,6 +150,7 @@ middleware runs, so they get neither the header nor an `http.request` line.
 | `export.created` | info | — | the export handler, on a 200 | exports |
 | `export.too_large` | warn | — | the export handler, on a 413 | — |
 | `export.failed` | error | `code` | the export handler, when generation fails (503) | — |
+| `server_function.failed` | error | `code` | a server function's error boundary, when an unexpected exception was answered with a generic result (#34) | unexpected server-function failures |
 | `account.deleted` | info | — | #31's user-initiated deletion flow, once its deletion has COMMITTED, inside the request that asked for it | account deletions (user-initiated) |
 | `migration.completed` | info | `migrations`, `latest` | `npm run migrate` | migration version |
 | `migration.failed` | error | `code`, `file` | `npm run migrate` | — |
@@ -193,6 +194,10 @@ What selected fields mean:
   `AUTH_RUNNER_FAILED`, `CONNECT_FAILED`, `APPLICATION_MIGRATION_FAILED`.
 - `code` of `auth.library_log`: `config_warning`, `sign_in_rejected`,
   `mail_send_failed`, `other`.
+- `code` of `server_function.failed`: the envelope code the client received
+  — `INTERNAL`, or `DEPENDENCY_UNAVAILABLE` (a connection failure or an
+  unavailable-retryable PostgreSQL class). It is the whole record of the
+  exception: no class, message, SQLSTATE, statement, parameter or stack.
 - `config_problems` names configuration VARIABLES (`DATABASE_URL: not set`),
   never a value.
 

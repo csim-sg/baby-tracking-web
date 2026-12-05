@@ -611,6 +611,21 @@ async function resetLimits(pool, keys) {
   await pool.query("DELETE FROM rate_limit WHERE key = ANY($1)", [keys]);
 }
 
+/**
+ * Clears the sign-up and sign-in budgets of this address and of `account`,
+ * both spent by earlier sections and by earlier runs of this harness
+ * against the same database. Scoped to those keys and nothing else.
+ */
+async function resetAuthBudgets(pool, account) {
+  await resetLimits(
+    pool,
+    ["sign-up", "sign-in"].flatMap((action) => [
+      limitKey(`${action}:ip`, "127.0.0.1"),
+      limitKey(`${action}:id`, account),
+    ]),
+  );
+}
+
 // -- forged documents -------------------------------------------------------- //
 
 /** A seroval string node and object node, hand-built. */
@@ -1164,11 +1179,9 @@ async function failureSection(pool, server) {
   const headers = () => ({ ...RPC_HEADERS, origin: server.base });
 
   // An account and a session, created the way the browser creates them. The
-  // per-IP sign-in budget of this address was spent by the limiter section.
-  await resetLimits(pool, [
-    limitKey("sign-in:ip", "127.0.0.1"),
-    limitKey("sign-in:id", PROBE_ACCOUNT),
-  ]);
+  // sign-in budget of this address was spent by the limiter section; the
+  // sign-up budget, by earlier runs against the same database.
+  await resetAuthBudgets(pool, PROBE_ACCOUNT);
   const signedUp = await rpc(server, "signUp", {
     data: { email: PROBE_ACCOUNT, password: PROBE_PASSWORD },
   });
@@ -1330,6 +1343,7 @@ async function browserSection(pool, server, browser, otherOrigin) {
 
   // A real sign-up and a real sign-in: the browser's own request documents
   // (the framework client's serialization) must pass the boundary.
+  await resetAuthBudgets(pool, ACCOUNT);
   const pageAccount = await newPage();
   await pageAccount.goto(`${server.base}/sign-up`, { waitUntil: "load" });
   await pageAccount.fill("#email", ACCOUNT);

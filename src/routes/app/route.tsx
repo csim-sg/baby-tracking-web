@@ -23,6 +23,7 @@ import type { SessionView } from "../../server/auth/fns";
 export type AppRouteContext = {
   session: NonNullable<SessionView>;
   verificationRequired: boolean;
+  billingEnabled: boolean;
 };
 
 export const Route = createFileRoute("/app")({
@@ -56,45 +57,57 @@ export const Route = createFileRoute("/app")({
     return {
       session: gate.session,
       verificationRequired: gate.verificationRequired,
+      billingEnabled: gate.billingEnabled,
     } satisfies AppRouteContext;
   },
   component: AppShell,
 });
 
 function AppShell() {
-  const { session } = Route.useRouteContext();
+  const { session, billingEnabled } = Route.useRouteContext();
   return (
     <div className="min-h-screen bg-stone-50">
-      <header className="border-b border-[--color-line] bg-white">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
           <a
             href="/app"
-            className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+            className="font-display text-lg font-extrabold text-stone-900"
           >
             Toddlebook
           </a>
-          <nav aria-label="App" className="flex items-center gap-4 text-sm">
+          <nav
+            aria-label="App"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
+          >
             <a
               href="/app"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-control-green underline-offset-2 hover:underline"
             >
               Dashboard
             </a>
             <a
               href="/app/logs"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-control-green underline-offset-2 hover:underline"
             >
               Logs
             </a>
             <a
               href="/app/templates"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-control-green underline-offset-2 hover:underline"
             >
               Templates
             </a>
+            {billingEnabled && (
+              <a
+                href="/app/billing"
+                className="font-medium text-control-green underline-offset-2 hover:underline"
+              >
+                Billing
+              </a>
+            )}
             <a
               href="/app/settings"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-control-green underline-offset-2 hover:underline"
             >
               Settings
             </a>

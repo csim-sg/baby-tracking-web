@@ -469,13 +469,56 @@ async function runRouteChecks() {
         assert(parsed.error === "invalid_signature", `error ${parsed.error}`);
       }
     });
+    // #30: /app/billing is cloud-only (FR-26/AC-12). In self-host it MUST
+    // return 404 JSON without redirecting or reading Stripe; in launch-enabled
+    // cloud an unauthenticated request 302s to /sign-in with the LOCAL return
+    // path. Adjacent subpaths (/app/billing/extra) are 404 JSON in both modes.
+    const billingRoute = await checkRoute(
+      scenario === "cloud-enabled-ready-db"
+        ? "GET /app/billing unauthenticated (cloud)"
+        : "GET /app/billing (selfhost 404)",
+      "/app/billing",
+      null,
+      (ctx, assert) => {
+        if (scenario === "cloud-enabled-ready-db") {
+          assert(
+            [302, 303, 307, 308].includes(ctx.response.status),
+            `status ${ctx.response.status} — cloud /app/billing must redirect to /sign-in when unauthenticated`,
+          );
+          assert(
+            (ctx.response.headers.get("location") ?? "").includes(
+              `/sign-in?return=${encodeURIComponent("/app/billing")}`,
+            ),
+            `location ${ctx.response.headers.get("location")}`,
+          );
+          assert(
+            (ctx.response.headers.get("cache-control") ?? "") === "no-store",
+            "the redirect must not be cacheable",
+          );
+        } else {
+          const parsed = expectJsonWithStatus(404)(ctx, assert);
+          if (parsed) {
+            assert(parsed.error === "not_found", `error ${parsed.error}`);
+          }
+        }
+      },
+    );
+    const billingAdjacent = await checkRoute(
+      "GET /app/billing/extra",
+      "/app/billing/extra",
+      null,
+      (ctx, assert) => {
+        const parsed = expectJsonWithStatus(404)(ctx, assert);
+        if (parsed) assert(parsed.error === "not_found", `error ${parsed.error}`);
+      },
+    );
     // /api/auth/* is ALWAYS gated (no real endpoint exists on this stack —
     // T1 F4; auth runs through server functions), ready or not.
     const apiAuthGate = await checkRoute("GET /api/auth/session", "/api/auth/session", null, (ctx, assert) => {
       const parsed = expectJsonWithStatus(503)(ctx, assert);
       if (parsed) assert(parsed.error === "digital_unavailable", `error ${parsed.error}`);
     });
-    void [authPage, appRedirect, printRedirect, exportRedirect, exportAdjacent, appSplat, webhookGate, apiAuthGate];
+    void [authPage, appRedirect, printRedirect, exportRedirect, exportAdjacent, appSplat, webhookGate, billingRoute, billingAdjacent, apiAuthGate];
   } else {
     const expectDigital = expectJsonWithStatus(expected.digital);
     const digitalPaths = [
@@ -515,6 +558,19 @@ async function runRouteChecks() {
         }
       });
     }
+
+    // --- GET /app/billing --- cloud-only billing route (FR-26/AC-12):
+    // 404 in self-host, unknown mode, and launch-disabled cloud; 503 when
+    // launch-enabled cloud dependencies are not ready.
+    await checkRoute("GET /app/billing", "/app/billing", null, (ctx, assert) => {
+      const parsed = expectJsonWithStatus(expected.webhook)(ctx, assert);
+      if (!parsed) return;
+      if (expected.webhook === 404) {
+        assert(parsed.error === "not_found", `error ${parsed.error}`);
+      } else {
+        assert(parsed.error === "digital_unavailable", `error ${parsed.error}`);
+      }
+    });
 
     // --- POST /api/stripe/webhook --- fail-closed (only /api contract route)
     await checkRoute(

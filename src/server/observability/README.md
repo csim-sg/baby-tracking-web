@@ -342,6 +342,12 @@ connection URL, not even masked.
   the signed webhook endpoint, the entitlement boundary, the export endpoint
   and the real migration command, captures every line from the sink — and
   every `console.*` call and every `fetch`, of which the expectation is none.
+  Its deliveries that must process are retried on the retryable 5xx: the #29
+  suite (`tests/integration/billing.test.ts`), which runs in parallel on the
+  same database, installs an unscoped raising trigger on `stripe_event` for
+  its own failure test, and a delivery landing in that window fails
+  transiently by design. Scoping that trigger to its own event ids, as this
+  suite does, would remove the interference at its source.
 - Built server: `npm run build`, then
   `node scripts/smoke/observability.mjs --scenario <selfhost|selfhost-weak-secret|mode-missing|cloud-launch-disabled>`.
   The sibling `scripts/smoke/runtime-modes.mjs --network` proves the GTM

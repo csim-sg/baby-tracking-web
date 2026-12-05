@@ -271,11 +271,80 @@ function config(label: string): Record<string, unknown> {
 }
 
 /**
+ * The failure message of a webhook delivery that did not answer 200: the
+ * endpoint's own stable reason, and what it answered — a 503 is either the
+ * readiness gate (`surface_not_ready`) or a failed processing
+ * (`transient_failure`), and the two have different causes.
+ */
+function deliveryFailure(answer: string): string {
+  return JSON.stringify({
+    logged: events("billing.webhook_failed").at(-1) ?? null,
+    answer,
+  });
+}
+
+/** One delivery to the webhook endpoint core, signed unless asked otherwise. */
+async function deliverWebhook(
+  id: string,
+  type: string,
+  object: unknown,
+  signed = true,
+) {
+  const { handleStripeWebhookRequest } =
+    await import("../../src/server/handlers/stripe-webhook");
+  const rawBody = JSON.stringify({ id, type, data: { object } });
+  const headers = new Headers({ "content-type": "application/json" });
+  if (signed) {
+    headers.set(
+      "stripe-signature",
+      signPayload(rawBody, Math.floor(Date.now() / 1000)),
+    );
+  }
+  const response = await handleStripeWebhookRequest({
+    method: "POST",
+    headers,
+    rawBody,
+  });
+  return {
+    response,
+    body: (await response.json()) as Record<string, unknown>,
+  };
+}
+
+/**
+ * Delivers until the answer is not the retryable 5xx (bounded).
+ *
+ * tests/integration/billing.test.ts runs in parallel on the same database
+ * and, for its own failure test, briefly installs a trigger that makes
+ * EVERY insert into `stripe_event` raise. A delivery that lands in that
+ * window fails in processing — the case the endpoint answers 5xx for, so
+ * that Stripe retries — so it is retried the same way here. A real
+ * processing defect still fails the test: the attempts exhaust and the
+ * last answer is returned.
+ */
+async function deliverUntilProcessed(
+  id: string,
+  type: string,
+  object: unknown,
+) {
+  let result = await deliverWebhook(id, type, object);
+  for (
+    let attempt = 1;
+    result.response.status === 503 && attempt < 30;
+    attempt += 1
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    result = await deliverWebhook(id, type, object);
+  }
+  return result;
+}
+
+/**
  * The precondition of every delivery below that has to PROCESS: readiness is
- * ok. Stated rather than assumed. The checks are bounded (2 s connection and
- * statement timeouts), so a loaded machine — a full parallel integration run
- * — can report not-ready for an instant, and the endpoints then answer 503 by
- * design. Evaluating readiness writes no event of its own.
+ * ok. Stated rather than assumed, so that an unmet precondition fails here,
+ * at its own line, instead of as a confusing difference further on (the
+ * endpoints answer 503, `surface_not_ready`, while any check fails).
+ * Evaluating readiness writes no event of its own.
  */
 async function awaitReadiness(): Promise<void> {
   const { getDigitalReadiness } = await import("../../src/server/readiness");
@@ -406,32 +475,6 @@ describeDb("log capture with representative events (#33)", () => {
 
   it("the webhook endpoint logs event id, type and outcome only", async () => {
     await awaitReadiness();
-    const { handleStripeWebhookRequest } =
-      await import("../../src/server/handlers/stripe-webhook");
-    const deliver = async (
-      id: string,
-      type: string,
-      object: unknown,
-      signed = true,
-    ) => {
-      const rawBody = JSON.stringify({ id, type, data: { object } });
-      const headers = new Headers({ "content-type": "application/json" });
-      if (signed) {
-        headers.set(
-          "stripe-signature",
-          signPayload(rawBody, Math.floor(Date.now() / 1000)),
-        );
-      }
-      const response = await handleStripeWebhookRequest({
-        method: "POST",
-        headers,
-        rawBody,
-      });
-      return {
-        response,
-        body: (await response.json()) as Record<string, unknown>,
-      };
-    };
 
     // The mirror row a Checkout would have left for this account.
     await pool.query(
@@ -446,7 +489,7 @@ describeDb("log capture with representative events (#33)", () => {
 
     // 400: unverified input — no event id/type is trusted or logged, and
     // the unverified payload's identifiers are not either.
-    const unsigned = await deliver(
+    const unsigned = await deliverWebhook(
       `evt_unsigned_${TAG}`,
       "customer.subscription.created",
       subscriptionObject("active"),
@@ -463,12 +506,15 @@ describeDb("log capture with representative events (#33)", () => {
 
     // 200: applied.
     const createdId = `evt_created_${randomUUID().slice(0, 8)}`;
-    const created = await deliver(
+    const created = await deliverUntilProcessed(
       createdId,
       "customer.subscription.created",
       subscriptionObject("active"),
     );
-    expect(created.response.status).toBe(200);
+    expect(
+      created.response.status,
+      deliveryFailure(JSON.stringify(created.body)),
+    ).toBe(200);
     const processed = events("billing.webhook_processed");
     expect(processed).toHaveLength(before + 1);
     expect(processed.at(-1)).toEqual({
@@ -487,7 +533,7 @@ describeDb("log capture with representative events (#33)", () => {
     });
 
     // 200: a duplicate is acknowledged without reprocessing.
-    const duplicate = await deliver(
+    const duplicate = await deliverUntilProcessed(
       createdId,
       "customer.subscription.created",
       subscriptionObject("active"),
@@ -499,7 +545,7 @@ describeDb("log capture with representative events (#33)", () => {
     });
 
     // 200: a failed renewal payment is bookkeeping, not a webhook failure.
-    const failedPayment = await deliver(
+    const failedPayment = await deliverUntilProcessed(
       `evt_invoice_${randomUUID().slice(0, 8)}`,
       "invoice.payment_failed",
       {
@@ -611,8 +657,11 @@ describeDb("log capture with representative events (#33)", () => {
       "GET",
       new Headers({ cookie: sessionCookie }),
     );
-    expect(response.status).toBe(200);
     const body = await response.text();
+    expect(
+      response.status,
+      JSON.stringify(events("export.failed").at(-1) ?? null),
+    ).toBe(200);
     // Half one of the proof: the sensitive values are really there.
     for (const canary of [
       EMAIL,
@@ -647,26 +696,21 @@ describeDb("log capture with representative events (#33)", () => {
 
   it("locking the account is one `entitlement.denied` per refused boundary", async () => {
     await awaitReadiness();
-    const { handleStripeWebhookRequest } =
-      await import("../../src/server/handlers/stripe-webhook");
     const id = `evt_deleted_${randomUUID().slice(0, 8)}`;
     const type = "customer.subscription.deleted";
-    const rawBody = JSON.stringify({
+    const deleted = await deliverUntilProcessed(
       id,
       type,
-      data: { object: subscriptionObject("canceled") },
-    });
-    const response = await handleStripeWebhookRequest({
-      method: "POST",
-      headers: new Headers({
-        "content-type": "application/json",
-        "stripe-signature": signPayload(rawBody, Math.floor(Date.now() / 1000)),
-      }),
-      rawBody,
-    });
-    expect(response.status).toBe(200);
+      subscriptionObject("canceled"),
+    );
+    expect(
+      deleted.response.status,
+      deliveryFailure(JSON.stringify(deleted.body)),
+    ).toBe(200);
     expect(events("billing.webhook_processed").at(-1)).toMatchObject({
       outcome: "canceled_applied",
+      event_id: id,
+      event_type: type,
     });
 
     const { requireCareAccess, requireSettingsAccess, signInAllowedForEmail } =

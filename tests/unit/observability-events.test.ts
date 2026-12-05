@@ -66,10 +66,12 @@ describe("event catalog", () => {
   });
 
   it("reserves the names whose emitters belong to later slices", () => {
+    // `account.deleted` left this list when #31's deletion flows landed and
+    // were wired to the catalog; which SPEC names are emitted where is
+    // guarded by tests/unit/observability-boundaries.test.ts.
     for (const name of [
       "billing.checkout_created",
       "billing.portal_created",
-      "account.deleted",
       "backup.completed",
       "backup.failed",
     ] as const) {

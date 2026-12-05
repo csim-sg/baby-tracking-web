@@ -7,9 +7,10 @@
 // Representative events are driven through PRODUCTION paths against the real
 // database — the runtime Better Auth instance (sign-up hook, verification
 // mail callback), the signed webhook endpoint (real SDK verifier, real
-// transactional core), the entitlement boundary, the export endpoint core
-// and the real one-shot migration command — while EVERY line the
-// application writes is captured from the logger sink.
+// transactional core), the entitlement boundary, the export endpoint core,
+// the account-deletion orchestrator (#31) and the real one-shot migration
+// command — while EVERY line the application writes is captured from the
+// logger sink.
 //
 // The proof has two halves. First the sensitive values are shown to EXIST:
 // the export body must contain the email, nickname, item label, value and
@@ -371,6 +372,37 @@ describeDb("log capture with representative events (#33)", () => {
   let sessionCookie = "";
   let resetToken = "";
 
+  /**
+   * How many rows an account still owns, per table. `entryLogId` is the one
+   * day log whose entries are counted.
+   */
+  async function ownedRowCounts(
+    ownerId: string,
+    entryLogId: string,
+  ): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    for (const [table, column] of [
+      ["user", "id"],
+      ["session", "userId"],
+      ["child_profile", "user_id"],
+      ["sheet_template", "user_id"],
+      ["day_log", "user_id"],
+      ["subscription", "user_id"],
+    ] as const) {
+      const result = await pool.query(
+        `SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" = $1`,
+        [ownerId],
+      );
+      counts[table] = result.rows[0].n as number;
+    }
+    const entries = await pool.query(
+      'SELECT count(*)::int AS n FROM "care_entry" WHERE "day_log_id" = $1',
+      [entryLogId],
+    );
+    counts.care_entry = entries.rows[0].n as number;
+    return counts;
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: TEST_DATABASE_URL });
     log.length = 0;
@@ -730,6 +762,27 @@ describeDb("log capture with representative events (#33)", () => {
       ["settings", "locked"],
     ]);
     expectNoCanaries("lock");
+
+    // The capture is done, so access returns — the other half of the
+    // transition, and it clears the access-end timestamp. From here the
+    // suite leaves no purge-eligible row in a database that other suites'
+    // unscoped purge tests read whole
+    // (tests/integration/account-retention.test.ts).
+    const renewed = await deliverUntilProcessed(
+      `evt_renewed_${randomUUID().slice(0, 8)}`,
+      "customer.subscription.updated",
+      subscriptionObject("active"),
+    );
+    expect(
+      renewed.response.status,
+      deliveryFailure(JSON.stringify(renewed.body)),
+    ).toBe(200);
+    expect(events("billing.webhook_processed").at(-1)).toMatchObject({
+      event_type: "customer.subscription.updated",
+      outcome: "applied",
+    });
+    expect(await requireCareAccess(userId)).toBeNull();
+    expectNoCanaries("renewal");
   });
 
   it("the reset token is real (the reset completes with it) — and on no log line", async () => {
@@ -977,6 +1030,163 @@ describeDb("log capture with representative events (#33)", () => {
   // `config_warning` is pinned by tests/unit/auth-library-log.test.ts and
   // exercised in production mode by scripts/smoke/observability.mjs.
 
+  // -- account deletion (#31 flow; the `account.deleted` counter) --------- //
+  //
+  // A PAYING account deleting itself — the realistic case: the live
+  // subscription is cancelled at Stripe FIRST (the seam below stands in and
+  // receives the subscription id, a canary), then every row goes in one
+  // transaction. It is a second account, created here with care data and
+  // never locked: a locked account is refused deletion (FR-11) by the server
+  // function in front of the orchestrator, and it is also what the retention
+  // purge selects.
+  //
+  // The retention purge, #31's other deletion flow, is not driven here: a
+  // real batch is unscoped and would delete the accounts the parallel
+  // tests/integration/account-retention.test.ts is using. It writes no
+  // `account.deleted` line at all — its deletions are the count in its own
+  // command record — which tests/unit/observability-emitters.test.ts pins.
+
+  it("a paying account deleting itself is exactly one `account.deleted` line — nothing about the account is on any", async () => {
+    const { deleteOwnedAccount } =
+      await import("../../src/server/auth/account-delete");
+    const { requireCareAccess } =
+      await import("../../src/server/billing/entitlement");
+    const { createChild } = await import("../../src/server/care/children");
+    const { createTemplate } = await import("../../src/server/care/templates");
+    const { createLog } = await import("../../src/server/care/logs");
+    const { createEntry } = await import("../../src/server/care/entries");
+    await awaitReadiness();
+
+    // The account: a user row, a LIVE subscription, and care data.
+    const payerId = randomUUID();
+    const payerEmail = `payer.${RUN}@care-log.example`;
+    const payerSubscription = `sub_payer${SHORT}`;
+    await pool.query(
+      `INSERT INTO "user" ("id", "name", "email", "emailVerified")
+       VALUES ($1, '', $2, true)`,
+      [payerId, payerEmail],
+    );
+    await pool.query(
+      `INSERT INTO "subscription"
+        ("user_id", "stripe_customer_id", "stripe_subscription_id", "price_id", "status",
+         "current_period_end", "cancel_at_period_end", "created_at", "updated_at")
+       VALUES ($1, $2, $3, 'price_test_monthly_sgd5', 'active',
+               now() + interval '10 days', false, now(), now())`,
+      [payerId, `cus_payer${SHORT}`, payerSubscription],
+    );
+    const payerChild = unwrap(await createChild(payerId, NICKNAME)).id;
+    const payerTemplate = unwrap(
+      await createTemplate(payerId, TEMPLATE_NAME, config(ITEM_LABEL)),
+    ).id;
+    const payerLog = unwrap(
+      await createLog(payerId, payerChild, "2026-01-06", payerTemplate),
+    ).id;
+    unwrap(
+      await createEntry(payerId, payerLog, {
+        itemIndex: 0,
+        occurredTime: "10:30",
+        value: ENTRY_VALUE,
+        note: ENTRY_NOTE,
+        clientKey: randomUUID(),
+      }),
+    );
+    canaries.push(
+      payerId,
+      payerEmail,
+      payerSubscription,
+      payerChild,
+      payerTemplate,
+      payerLog,
+    );
+    // It really is a paying account: care access is granted.
+    expect(await requireCareAccess(payerId)).toBeNull();
+
+    const owned = () => ownedRowCounts(payerId, payerLog);
+    const intact = {
+      user: 1,
+      child_profile: 1,
+      sheet_template: 1,
+      day_log: 1,
+      subscription: 1,
+      care_entry: 1,
+    };
+    const gone = {
+      user: 0,
+      session: 0,
+      child_profile: 0,
+      sheet_template: 0,
+      day_log: 0,
+      subscription: 0,
+      care_entry: 0,
+    };
+    const before = events("account.deleted").length;
+    let stripeCalls = 0;
+    const attempt = (input: { sessionCreatedAt: Date; confirm: string }) =>
+      deleteOwnedAccount({
+        userId: payerId,
+        pool,
+        cancelSubscription: async (subscriptionId: string) => {
+          stripeCalls += 1;
+          canaries.push(subscriptionId);
+        },
+        ...input,
+      });
+
+    // Refused twice — a stale session, then a wrong phrase: nothing is
+    // written, Stripe is not called, and every row is still there.
+    expect(
+      (
+        await attempt({
+          sessionCreatedAt: new Date(Date.now() - 3_600_000),
+          confirm: "DELETE",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await attempt({
+          sessionCreatedAt: new Date(Date.now() - 60_000),
+          confirm: "delete",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(events("account.deleted")).toHaveLength(before);
+    expect(stripeCalls).toBe(0);
+    expect(await owned()).toMatchObject(intact);
+
+    // Deleted. The subscription was cancelled first, then the rows went,
+    // and the log gained one line — the bare record, the name being the
+    // whole event.
+    const result = await attempt({
+      sessionCreatedAt: new Date(Date.now() - 60_000),
+      confirm: "DELETE",
+    });
+    expect(
+      result,
+      JSON.stringify(events("account.deleted").slice(before)),
+    ).toEqual({ ok: true, data: { deleted: true } });
+    expect(stripeCalls).toBe(1);
+    expect(await owned()).toEqual(gone);
+    expect(events("account.deleted").slice(before)).toEqual([
+      {
+        timestamp: expect.any(String),
+        level: "info",
+        event: "account.deleted",
+        request_id: null,
+        mode: "cloud",
+        route_template: null,
+        method: null,
+        status: null,
+        duration_ms: null,
+      },
+    ]);
+    // No console call (a line written by hand around the logger would be
+    // one), no outbound request, and no canary — the address, the nickname,
+    // the note and the subscription id the seam received are all canaries.
+    expectNoBypass("account deletion");
+    expectNoCanaries("account deletion");
+  });
+
   it("the whole captured log is JSON records with the SPEC field set — and contains no canary at all", () => {
     expect(log.length).toBeGreaterThan(8);
     const baseKeys = [
@@ -1005,6 +1215,7 @@ describeDb("log capture with representative events (#33)", () => {
         "billing.webhook_processed",
         "billing.webhook_failed",
         "export.created",
+        "account.deleted",
         "auth.library_log",
         // #29's boot line, now a structured event (written when the billing
         // clock module first loads, inside this suite's capture).

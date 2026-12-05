@@ -31,6 +31,9 @@ no timer, background job or extra database query.
 - `../analytics-boundary.ts` — the route-aware GTM flag (`gtmEnabledForPath`).
 - `scripts/smoke/observability.mjs` — built-server smoke of the server's own
   stdout (see Tests).
+- `scripts/smoke/observability-events.mjs` — built-server smoke of the events
+  written inside a request, through a real browser on the real pages (see
+  Tests).
 
 ## The contract: one JSON object per line on stdout
 
@@ -57,17 +60,24 @@ Lines as the built server wrote them (ids and timestamps abbreviated):
 {"timestamp":"…","level":"info","event":"http.request","request_id":"30728a6c-…","mode":"selfhost","route_template":"/","method":"GET","status":200,"duration_ms":62,"status_class":"2xx"}
 {"timestamp":"…","level":"warn","event":"readiness.changed","request_id":"129e9875-…","mode":"selfhost","route_template":"/readyz","method":"GET","status":null,"duration_ms":null,"ready":false,"failed_checks":["database","auth"],"problem_variables":["DATABASE_URL","APP_URL"]}
 {"timestamp":"…","level":"error","event":"http.request","request_id":"0f8a9b3c-…","mode":"selfhost","route_template":"/app/logs/$date/print","method":"GET","status":503,"duration_ms":0,"status_class":"5xx"}
-{"timestamp":"…","level":"info","event":"auth.signup","request_id":"a78fc2bb-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null}
-{"timestamp":"…","level":"warn","event":"auth.signin_failed","request_id":"3a687c10-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"reason":"invalid_credentials"}
-{"timestamp":"…","level":"warn","event":"auth.signin_failed","request_id":"e3b689b6-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"reason":"rate_limited"}
-{"timestamp":"…","level":"warn","event":"auth.library_log","request_id":"3a687c10-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"code":"sign_in_rejected"}
+{"timestamp":"…","level":"info","event":"auth.signup","request_id":"a587f964-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null}
+{"timestamp":"…","level":"warn","event":"auth.library_log","request_id":"2d0d0f9d-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"code":"sign_in_rejected"}
+{"timestamp":"…","level":"warn","event":"auth.signin_failed","request_id":"2d0d0f9d-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"reason":"invalid_credentials"}
+{"timestamp":"…","level":"warn","event":"auth.signin_failed","request_id":"99265b65-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null,"reason":"rate_limited"}
 {"timestamp":"…","level":"warn","event":"auth.library_log","request_id":"7e9b6e3f-…","mode":"selfhost","route_template":"/readyz","method":"GET","status":null,"duration_ms":null,"code":"config_warning"}
+{"timestamp":"…","level":"info","event":"auth.reset_completed","request_id":"f1ba096d-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null}
+{"timestamp":"…","level":"info","event":"account.deleted","request_id":"81fd5699-…","mode":"selfhost","route_template":"/_serverFn/$id","method":"POST","status":null,"duration_ms":null}
 {"timestamp":"…","level":"info","event":"export.created","request_id":"64c79f74-…","mode":"selfhost","route_template":"/app/settings/export","method":"GET","status":null,"duration_ms":null}
 ```
 
-The `auth.signin_failed` lines and the first `auth.library_log` line share
-request ids with their own `http.request` lines; the `config_warning` pair
-belongs to the `/readyz` request that first initialised the auth library.
+A refused sign-in is two lines sharing one request id: the library's, written
+as it rejects, then the application's reason code. The attempt the limiter
+refuses never reaches the library, so it is one line. `auth.reset_completed`
+(an instance with SMTP) and `account.deleted` (#31's flow) are request-scoped
+the same way. The `config_warning` pair belongs to the `/readyz` request
+that first initialised the auth library. Every auth and deletion line in
+this block was captured from the built server by
+`scripts/smoke/observability-events.mjs` (see Tests).
 
 Representative records of the events a cloud deployment is needed to reach,
 with the request fields as they are inside a request:
@@ -118,6 +128,7 @@ middleware runs, so they get neither the header nor an `http.request` line.
 | `export.created` | info | — | the export handler, on a 200 | exports |
 | `export.too_large` | warn | — | the export handler, on a 413 | — |
 | `export.failed` | error | `code` | the export handler, when generation fails (503) | — |
+| `account.deleted` | info | — | #31's user-initiated deletion flow, once its deletion has COMMITTED, inside the request that asked for it | account deletions (user-initiated) |
 | `migration.completed` | info | `migrations`, `latest` | `npm run migrate` | migration version |
 | `migration.failed` | error | `code`, `file` | `npm run migrate` | — |
 | `billing_clock.wall_clock` / `billing_clock.pinned` | info | — | the billing clock module, once at load (#29) | — |
@@ -125,8 +136,16 @@ middleware runs, so they get neither the header nor an `http.request` line.
 
 Reserved names with no emitter yet, so a later slice cannot invent a
 variant: `billing.checkout_created` and `billing.portal_created` (#30),
-`account.deleted` (#31), `backup.completed` and `backup.failed` (the backup
-work owned by #37/#38/#39/#42 — no backup code exists in the repository).
+`backup.completed` and `backup.failed` (the backup work owned by
+#37/#38/#39/#42 — no backup code exists in the repository).
+
+The wiring is guarded, not assumed: each of the thirteen event names SPEC
+§Logs enumerates is either emitted through `logEvent` somewhere under `src/`
+or in an operator command, or is on that reserved list
+(`tests/unit/observability-boundaries.test.ts`). The guard exists because
+#31 merged with its `account.deleted` line written by hand to the console —
+outside the catalog, without a request id, and with a field of its own — and
+nothing noticed until the console guard met it at the rebase.
 
 What selected fields mean:
 
@@ -220,6 +239,15 @@ docker compose logs toddlebook 2>&1 | grep '^{' \
   | jq -c 'select(.event=="auth.signup")' | wc -l
 ```
 
+Account deletions come from two places, because #31's two flows run in two
+places. The user-initiated deletion writes `account.deleted` to the
+server's stdout, inside the request. The retention purge
+(`npm run purge-locked-accounts`) is an operator command that never runs
+inside the server: it writes no such line, and reports what it deleted as
+`counts.deleted` in its own single output record. A line with no identifier
+could not tell one purged account from another, so one per account would
+only repeat that count — up to a thousand times a batch.
+
 Operational signals:
 
 - Database reachability: `readiness.changed` names the failed checks
@@ -301,26 +329,57 @@ on" at start and "Server closed" at shutdown) are not JSON. Nothing under
 `src/` calls `console.*` or writes to a process stream except the logger
 (guarded).
 
+One path does not go through the logger, and is recorded so the claim above
+is not read as covering it: a process-level fault. An uncaught exception or
+an unhandled rejection is reported by Node itself on stderr, with the
+error's message and stack — and a message can quote a data value (a
+database constraint detail does). The handlers under `src/` catch their own
+errors and answer sanitized envelopes, so this is reached only by a defect;
+but nothing installs a `uncaughtException` / `unhandledRejection` hook.
+Whether the process should replace Node's report with a data-free event —
+and what it should then do to the process, since a hook also changes how a
+fault terminates it — is an error-handling decision (#34), not a logging
+one.
+
 `npm run migrate` is an operator command, not the server: it prints its own
 progress lines (`migrate: …`) for a person at a shell, plus one JSON
 `migration.completed` or `migration.failed` line. It never prints the
 connection URL, not even masked.
 
+`npm run purge-locked-accounts` (#31) is an operator command too. For a real
+batch it writes exactly one JSON record, `retention.purge`, in #31's own
+shape — which is NOT a catalog record (it has none of the base keys): counts
+and the command outcome only (`dry_run`, `cutoff_now`, `batch_limit`,
+`has_more`, `outcome`, `counts`), no identifier of any kind. An argument or
+configuration error is a `retention.purge` error record on stderr. It is
+listed here so nobody reads that command's output expecting the contract,
+and so the one-record shape #31 pinned for it is not mistaken for an
+omission (see Metrics). One error `detail` quotes an unrecognized argument
+as the operator typed it — input at a local shell, not a server line.
+
 ## Limits
 
 - Static assets carry no request ID (see Request IDs).
 - `auth.signin_failed` and `auth.reset_completed` are emitted inside server
-  functions, which need the TanStack Start request runtime, so no committed
-  automated test drives their emission sites end to end: their reason-code
-  mapping is unit-tested. The sign-in failures above were captured from the
-  built server by a one-off browser probe (recorded in the #33 pull
-  request); `auth.reset_completed` has not been observed on a running server.
+  functions, which need the TanStack Start request runtime, so no Vitest test
+  reaches them. Their reason-code mapping is unit-tested, and their emission
+  sites are driven end to end against the built server — a real browser on
+  the real pages, each line read back by its request id — by
+  `scripts/smoke/observability-events.mjs` (see Tests).
+- The retention purge is not driven by this suite's integration tests: a
+  real batch is unscoped, and would delete the accounts the parallel #31
+  integration suite is using. That it writes nothing to the log, and counts
+  in its own record instead, is proven against a scripted pool.
 - The library's weak-secret warning cannot be reached under `NODE_ENV=test`
   (Better Auth skips its secret validation there), so that one path is proven
   on the built server by the smoke, not in Vitest.
 - `app.started` is written when the request-logging middleware module loads.
   One other import-time event, `billing_clock.*`, may precede it depending on
-  handler load order.
+  handler load order. The same boot line reaches the real stdout once during
+  a DB-less unit run, because `tests/unit/template-id.test.ts` (#25) loads
+  the module the billing clock sits behind without a sink installed first —
+  test-run noise only (it was #29's `[billing-clock]` console line before
+  #33 made it an event).
 - Log volume and retention on stdout are the operator's (the container
   runtime's log driver).
 
@@ -328,27 +387,106 @@ connection URL, not even masked.
 
 - #30 (billing UI): emit `billing.checkout_created` and
   `billing.portal_created` — the names and specs are already in the catalog.
-- #31 (retention purge): emit `account.deleted` likewise.
+- #31: the user-initiated deletion flow now emits `account.deleted` through
+  the catalog (it had a line written by hand to the console). The purge
+  command's output is left exactly as #31 pinned it — one record.
 - #37/#38/#39/#42 (self-host packaging, backups): emit `backup.completed` /
-  `backup.failed`, and decide where the backup alert is evaluated.
+  `backup.failed`, and decide where the backup alert is evaluated. The purge
+  command (#31) is shipped by a `COPY` per source file in the `Dockerfile`,
+  and CI only builds that image — nothing runs the command in it, so one
+  added import would break it silently. Its import closure equals that list
+  today (eight files); a DB-less guard comparing the two, or running the
+  command once in the built image, would close that.
+- Observed while reading the paths above, for the slices that own them and
+  not changed here:
+  - #31 (test isolation): `tests/integration/account-retention.test.ts`
+    asserts exact counts over an UNSCOPED purge selection, and runs
+    `DELETE FROM "subscription"` — the whole table — at nine points to keep
+    them exact. Both read and remove other suites' rows. Measured at the
+    failing instant, its `selected` held six accounts #29's billing suite had
+    locked seconds earlier (`sub_dup`, `sub_grace`, `sub_period`,
+    `sub_concdup`, `sub_signinlocked`, `sub_atomic`); and its whole-table
+    delete removes theirs mid-test. Main's ten suites happen not to overlap;
+    this suite's eleventh worker shifts the timing and they do — with this
+    suite exactly as first committed the parallel run fails 3 of 3, on none
+    of its rows. It passes alone on a database of its own. Until those counts
+    and deletes are scoped to its own accounts, run it on one (see Tests).
+  - #35 (test tooling): `tests/integration/billing.test.ts` installs two
+    triggers on `stripe_event` with no row filter
+    (`insertEventFailureTrigger`, `insertEventCompletionFailureTrigger`), so
+    for their duration every parallel suite's webhook write fails. Scoping
+    each to its own event row — `WHEN (NEW."id" = '<event id>')`, three call
+    sites — removes the interference this suite's delivery retry works
+    around.
+  - #34 (security hardening): two paths on which a value could reach an
+    output line without passing the logger. Neither is changed here.
+    - The rate limiter takes the client address from the first
+      `X-Forwarded-For` entry whenever the header is present, with no check
+      that it came from a trusted proxy — correct behind a proxy that owns
+      the header, and a caller's choice of identity anywhere else. (This is
+      an authorization question, not a logging one; it is listed because it
+      was found on the same path.)
+    - A process-level fault (see Known non-JSON lines): Node's own report of
+      an uncaught exception or unhandled rejection carries the error message
+      verbatim, and no hook replaces it.
 
 ## Tests
 
 - DB-less (CI `unit` job): `tests/unit/observability-*.test.ts`,
   `tests/unit/request-log-middleware.test.ts` (a real h3 application),
   `tests/unit/auth-library-log.test.ts`, `tests/unit/billing-clock.test.ts`.
+  `observability-emitters.test.ts` also drives both of #31's deletion flows
+  through the real transaction shape against a scripted pool; the
+  `observability-boundaries.test.ts` guards additionally pin that every SPEC
+  event name is wired and that care services import no logging, billing or
+  mode module.
 - Against a disposable PostgreSQL 16 (`TEST_DATABASE_URL`):
   `tests/integration/observability.test.ts` drives the real auth library,
-  the signed webhook endpoint, the entitlement boundary, the export endpoint
-  and the real migration command, captures every line from the sink — and
-  every `console.*` call and every `fetch`, of which the expectation is none.
+  the signed webhook endpoint, the entitlement boundary, the export endpoint,
+  the account-deletion flow of #31 (a paying account, its subscription
+  cancelled first) and the real migration command, captures every line from
+  the sink — and every `console.*` call and every `fetch`, of which the
+  expectation is none.
   Its deliveries that must process are retried on the retryable 5xx: the #29
   suite (`tests/integration/billing.test.ts`), which runs in parallel on the
   same database, installs an unscoped raising trigger on `stripe_event` for
   its own failure test, and a delivery landing in that window fails
   transiently by design. Scoping that trigger to its own event ids, as this
   suite does, would remove the interference at its source.
+  Run the integration suite as two groups (see Handoffs for why): the ten
+  suites other than #31's in parallel on one database, and #31's on a
+  database of its own.
 - Built server: `npm run build`, then
   `node scripts/smoke/observability.mjs --scenario <selfhost|selfhost-weak-secret|mode-missing|cloud-launch-disabled>`.
   The sibling `scripts/smoke/runtime-modes.mjs --network` proves the GTM
   boundary at the request level in a browser.
+- Built server, the events written inside a request:
+  `scripts/smoke/observability-events.mjs` spawns the built server too
+  (self-host, a fresh random secret) and drives the real pages with a real
+  browser (Chrome, or `PARITY_CHROME_EXECUTABLE`); every step reads the
+  `x-request-id` of its server-function response and the lines of that
+  request back from stdout. It needs a migrated disposable database
+  (`TEST_DATABASE_URL`, `DATABASE_URL` or `--database-url`).
+
+  ```sh
+  node scripts/smoke/observability-events.mjs --scenario selfhost
+  node scripts/smoke/observability-events.mjs --scenario selfhost-smtp \
+    --smtp-host 127.0.0.1 --smtp-port 1025 --smtp-user U --smtp-password P \
+    --mailpit-http-url http://127.0.0.1:8025
+  ```
+
+  `selfhost`: sign-up; a wrong password and an address with no account (the
+  same two lines, so the log cannot say which); a successful sign-in (no
+  failure line); the limiter's refusal (one line, no library line); a
+  refused and a completed account deletion, the rows verified gone.
+  `selfhost-smtp` also proves `auth.verification_sent`, the
+  `email_not_verified` refusal and `auth.reset_completed`; it reads the SMTP
+  sink's Mailpit-compatible API for this run's own addresses and deletes
+  nothing. Both end with the whole of stdout and stderr scanned for every
+  address, password, mail token, the user id, the database URL's
+  credentials, the auth secret and the SMTP password.
+
+  The sign-in limiter is per IP (20 attempts per 10 minutes) and its counters
+  live in the database, so each `selfhost` run spends about ten: the smoke
+  reads what is left first and refuses, with the wait, when an earlier run
+  has spent it.

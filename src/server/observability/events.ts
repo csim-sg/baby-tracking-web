@@ -34,13 +34,20 @@
  *   subscription, card or email.
  * - Requests: the route TEMPLATE (closed set — a raw path, id, date, query
  *   string or token never reaches a log), the method, the status.
+ * - Deletion: the event NAME alone. `account.deleted` is written by #31's
+ *   user-initiated flow, once its deletion has COMMITTED and inside the
+ *   request that asked for it — never a user id or an email, and never for
+ *   a refusal or a rolled-back attempt. The retention purge, #31's other
+ *   flow, is an unattended operator command and reports its deletions as
+ *   the count in its own single output record instead: a line with no
+ *   identifier could not tell one deleted account from another, so a
+ *   thousand of them would say only what that count already says.
  * - No user identifier of any kind is logged: request IDs correlate a
  *   request's events, which is all an operator needs to investigate a report.
  *
- * Events with NO emitter in this commit (reserved names, so later slices
- * cannot invent variants): `billing.checkout_created` and
- * `billing.portal_created` (issue #30), `account.deleted` (issue #31),
- * `backup.completed` / `backup.failed` (the backup job owned by
+ * Events with NO emitter yet (reserved names, so a later slice cannot invent
+ * a variant): `billing.checkout_created` and `billing.portal_created`
+ * (issue #30), `backup.completed` / `backup.failed` (the backup job owned by
  * #37/#38/#39/#42 — no backup code exists in the repository yet).
  *
  * Pure module: imports a type only. Erasable TypeScript only — it is on the

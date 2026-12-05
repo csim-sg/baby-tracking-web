@@ -14,7 +14,11 @@
 //   mode;
 // - the `/` request path stays free of digital imports: the request-logging
 //   middleware and the observability modules import no database, auth,
-//   billing or care module.
+//   billing or care module;
+// - every event SPEC §Logs names is emitted through the catalog, or is on
+//   the reserved list with the slice that owns it — #31 merged with its
+//   `account.deleted` line written by hand to the console, outside the
+//   catalog, and nothing noticed until the console guard above did.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative as relativePath, sep } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -75,6 +79,14 @@ function importSpecifiers(source: string): string[] {
     /(?:^|\n)\s*import\s+["']([^"']+)["']/g,
   )) {
     specifiers.push(match[1] as string);
+  }
+  // A re-export (`export … from "x"`) loads the module just the same.
+  for (const match of source.matchAll(
+    /(?:^|\n)\s*export\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/g,
+  )) {
+    if (match[1] === undefined) {
+      specifiers.push(match[2] as string);
+    }
   }
   return specifiers;
 }
@@ -329,6 +341,12 @@ describe("the `/` request path stays free of digital imports (FR-02)", () => {
 
   it("care services gained no logging, billing or mode import (ARCH-002 boundary)", () => {
     const careDir = join(ROOT, "server/care");
+    // `/billing/…` and `/observability/…` by directory, and `runtime-config`
+    // with or without the `.ts` extension these services load under (the
+    // logger itself reads the mode, so a care service importing it would
+    // import the mode).
+    const compositionImport =
+      /\/(billing|observability)\/|\/runtime-config(\.ts)?$/;
     for (const entry of readdirSync(careDir)) {
       // The *-fns modules are the boundary composition; the services are not.
       if (!entry.endsWith(".ts") || entry.endsWith("-fns.ts")) {
@@ -338,11 +356,74 @@ describe("the `/` request path stays free of digital imports (FR-02)", () => {
         readFileSync(join(careDir, entry), "utf8"),
       );
       expect(
-        specifiers.filter((specifier) =>
-          /\/(billing|observability|runtime-config)$/.test(specifier),
-        ),
+        specifiers.filter((specifier) => compositionImport.test(specifier)),
         entry,
       ).toEqual([]);
+    }
+  });
+});
+
+describe("every event SPEC §Logs names is wired", () => {
+  /** The thirteen event names of SPEC-002 §Observability "Logs". */
+  const SPEC_LOG_EVENTS = [
+    "auth.signup",
+    "auth.signin_failed",
+    "auth.verification_sent",
+    "auth.reset_completed",
+    "billing.checkout_created",
+    "billing.portal_created",
+    "billing.webhook_processed",
+    "billing.webhook_failed",
+    "entitlement.denied",
+    "export.created",
+    "account.deleted",
+    "migration.completed",
+    "migration.failed",
+  ];
+
+  /** Names in the catalog whose emitters belong to a slice not yet merged. */
+  const RESERVED: Record<string, string> = {
+    "billing.checkout_created": "#30",
+    "billing.portal_created": "#30",
+    "backup.completed": "#37/#38/#39/#42",
+    "backup.failed": "#37/#38/#39/#42",
+  };
+
+  /** Files whose CODE calls `logEvent("<name>"` — comments do not count. */
+  function emittersOf(name: string): string[] {
+    const needle = new RegExp(
+      `logEvent\\(\\s*["']${name.replaceAll(".", "\\.")}["']`,
+    );
+    // The server's sources and the operator commands at the top of scripts/
+    // (the spike copies under scripts/spikes are evidence, not shippers).
+    const files = [
+      ...sourceFiles(ROOT),
+      ...readdirSync(join(process.cwd(), "scripts"))
+        .filter((entry) => entry.endsWith(".mjs"))
+        .map((entry) => join(process.cwd(), "scripts", entry)),
+    ];
+    return files
+      .filter((file) => needle.test(stripComments(readFileSync(file, "utf8"))))
+      .map(relative);
+  }
+
+  it.each(SPEC_LOG_EVENTS)(
+    "%s is emitted through the catalog, or reserved to its slice",
+    (name) => {
+      const reserved = RESERVED[name];
+      if (reserved !== undefined) {
+        expect(emittersOf(name), `reserved to ${reserved}`).toEqual([]);
+      } else {
+        expect(emittersOf(name).length, "no emitter anywhere").toBeGreaterThan(
+          0,
+        );
+      }
+    },
+  );
+
+  it("a reserved name has no emitter — the reservation is not stale", () => {
+    for (const [name, owner] of Object.entries(RESERVED)) {
+      expect(emittersOf(name), `${name} is reserved to ${owner}`).toEqual([]);
     }
   });
 });

@@ -49,6 +49,7 @@ import {
   validationError,
   type Envelope,
 } from "../envelope";
+import { logEvent } from "../observability/logger";
 import { parseRuntimeConfig } from "../runtime-config";
 
 /** FR-10: maximum age of a session that satisfies recent re-auth without password. */
@@ -279,17 +280,12 @@ export async function deleteOwnedAccount(
     return internalError("Could not delete your account. Try again.");
   }
 
-  // Structured event: counts/outcome only — never email, user ID, child data,
-  // tokens, or Stripe payloads (FR-38; AC-16).
-  console.info(
-    JSON.stringify({
-      timestamp: now.toISOString(),
-      level: "info",
-      event: "account.deleted",
-      mode: runtime.mode.value,
-      outcome: "deleted",
-    }),
-  );
+  // One structured counter line, now that the deletion has COMMITTED (issue
+  // #33; SPEC §Logs `account.deleted`; §Metrics "account deletions"). The
+  // event name is the whole outcome: the line carries no email, user id,
+  // child data, token or Stripe payload, and nothing is written when the
+  // deletion was refused or rolled back (FR-38; AC-16).
+  logEvent("account.deleted", {});
 
   return { ok: true, data: { deleted: true } };
 }

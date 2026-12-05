@@ -9,10 +9,16 @@
 //   reason code (a failed sign-in never states whether the email exists);
 // - the boot line and the readiness-transition line;
 // - the webhook and export handlers' gate outcomes: which ones are events,
-//   and that a self-host instance writes no billing event even when probed.
+//   and that a self-host instance writes no billing event even when probed;
+// - the account-deletion flows of #31: `account.deleted` is written exactly
+//   once by the user-initiated flow, for a deletion that COMMITTED, and
+//   never for a refusal or a rolled-back attempt; the retention purge, an
+//   unattended command, writes nothing to the log and counts instead.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
 
 import { classifyAuthFailure } from "../../src/server/auth/auth-failure";
+import type { RawSubscriptionMirrorRow } from "../../src/server/billing/cancel-subscription";
 import {
   resetLogSink,
   setLogSink,
@@ -36,6 +42,12 @@ const { handleExportRequest } =
   await import("../../src/server/handlers/export");
 const { handleStripeWebhookRequest } =
   await import("../../src/server/handlers/stripe-webhook");
+// #31's two deletion orchestrators, for the same reason: they load the
+// billing modules.
+const { deleteOwnedAccount } =
+  await import("../../src/server/auth/account-delete");
+const { formatPurgeLogRecord, runRetentionPurge } =
+  await import("../../src/server/billing/retention-purge");
 
 let lines: string[];
 const parsed = () =>
@@ -353,6 +365,366 @@ describe("export endpoint outcomes (no database)", () => {
     expect((await handleExportRequest("GET", new Headers())).status).toBe(503);
     process.env.DEPLOYMENT_MODE = "cloud";
     expect((await handleExportRequest("GET", new Headers())).status).toBe(404);
+    expect(events()).toEqual([]);
+  });
+});
+
+// -- account deletion: the #31 flows behind the #33 `account.deleted` ------- //
+//
+// Both deletion flows of #31 end in the one hard-delete service and its real
+// transaction shape. A scripted pool answers that shape statement by
+// statement, so every line below is written by the production code path. (A
+// live purge batch is deliberately not driven from the integration suite: it
+// is unscoped, and would delete the accounts the parallel #31 suite uses.)
+
+type CandidateRow = RawSubscriptionMirrorRow & { user_id: string };
+
+/** A locked, purge-eligible mirror: canceled, access ended ten months ago. */
+function lockedMirror(
+  overrides: Partial<RawSubscriptionMirrorRow> = {},
+): RawSubscriptionMirrorRow {
+  return {
+    stripe_subscription_id: "sub_CANARYsubscription",
+    status: "canceled",
+    current_period_end: null,
+    payment_failed_at: null,
+    access_end_at: "2026-01-31T00:00:00.000Z",
+    updated_at: "2026-02-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+/**
+ * One scripted PostgreSQL surface for a deletion: what the purge's candidate
+ * SELECT returns, what each account's locked re-read returns, which accounts
+ * are gone by the time their row is locked, and which fail at the `"user"`
+ * delete. `statements` records every statement, in order.
+ */
+function deletionDatabase(script: {
+  candidates?: CandidateRow[];
+  locked?: Record<string, RawSubscriptionMirrorRow | null>;
+  missing?: string[];
+  failing?: string[];
+}): { pool: Pool; statements: string[] } {
+  const missing = new Set(script.missing ?? []);
+  const failing = new Set(script.failing ?? []);
+  const statements: string[] = [];
+  const client = {
+    query: async (text: string, params: unknown[] = []) => {
+      statements.push(text);
+      const userId = String(params[0]);
+      if (text.startsWith("SELECT") && text.includes('FROM "subscription"')) {
+        const row = script.locked?.[userId];
+        return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+      }
+      if (
+        text.startsWith("SELECT") &&
+        text.includes('FROM "user" WHERE "id"')
+      ) {
+        if (missing.has(userId)) {
+          return { rows: [], rowCount: 0 };
+        }
+        // The row carries the address the verification delete keys on.
+        return {
+          rows: [{ id: userId, email: `${userId}@care-log.example` }],
+          rowCount: 1,
+        };
+      }
+      // The lock statement above reads `SELECT … FROM "user" WHERE "id"`;
+      // this one is `DELETE FROM "user" WHERE "id" = $1`.
+      if (text.startsWith('DELETE FROM "user"')) {
+        if (failing.has(userId)) {
+          throw new Error("injected failure (scripted pool)");
+        }
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release: () => {},
+  };
+  return {
+    statements,
+    pool: {
+      connect: async () => client,
+      query: async (text: string) => {
+        statements.push(text);
+        const rows = script.candidates ?? [];
+        return { rows, rowCount: rows.length };
+      },
+    } as unknown as Pool,
+  };
+}
+
+describe("account deletion: one `account.deleted` per committed user-initiated deletion; the purge counts instead", () => {
+  const NOW = new Date("2026-12-05T00:00:00.000Z");
+  /** Authenticated a minute ago: no password is needed to confirm. */
+  const RECENT = new Date(NOW.getTime() - 60_000);
+  /** Authenticated half an hour ago: re-authentication is required. */
+  const STALE = new Date(NOW.getTime() - 30 * 60_000);
+  /** The whole record: the base keys, and not one key more. */
+  const LINE = (mode: string) => ({
+    timestamp: expect.any(String),
+    level: "info",
+    event: "account.deleted",
+    request_id: null,
+    mode,
+    route_template: null,
+    method: null,
+    status: null,
+    duration_ms: null,
+  });
+  let stripeCalls: string[];
+  /** The cancellation seam; a call would also be a Stripe round trip. */
+  const cancelSubscription = async (subscriptionId: string) => {
+    stripeCalls.push(subscriptionId);
+  };
+
+  beforeEach(() => {
+    stripeCalls = [];
+  });
+
+  it("user-initiated: one line, written after the COMMIT — the name is the whole record", async () => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const userId = "user-initiated-CANARY";
+    const db = deletionDatabase({ locked: { [userId]: lockedMirror() } });
+    const result = await deleteOwnedAccount({
+      userId,
+      sessionCreatedAt: RECENT,
+      confirm: "DELETE",
+      now: NOW,
+      env: process.env,
+      pool: db.pool,
+      cancelSubscription,
+    });
+    expect(result).toEqual({ ok: true, data: { deleted: true } });
+    expect(db.statements.at(-1)).toBe("COMMIT");
+    // The mirror is canceled, which is terminal: Stripe is not called.
+    expect(stripeCalls).toEqual([]);
+    // The only event of the whole flow is that one line.
+    expect(events()).toEqual([LINE("cloud")]);
+    // No address, no subscription id, no user id — nothing but the labels.
+    for (const canary of ["CANARY", "care-log.example", userId]) {
+      expect(lines.join(), canary).not.toContain(canary);
+    }
+  });
+
+  it("user-initiated: a refusal writes nothing and touches no row", async () => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const userId = "user-refused-CANARY";
+    const db = deletionDatabase({ locked: { [userId]: lockedMirror() } });
+    const attempt = (input: { sessionCreatedAt: Date; confirm: string }) =>
+      deleteOwnedAccount({
+        userId,
+        now: NOW,
+        env: process.env,
+        pool: db.pool,
+        cancelSubscription,
+        ...input,
+      });
+    // Neither a stale session nor a wrong confirmation phrase deletes.
+    expect(
+      (await attempt({ sessionCreatedAt: STALE, confirm: "DELETE" })).ok,
+    ).toBe(false);
+    expect(
+      (await attempt({ sessionCreatedAt: RECENT, confirm: "delete" })).ok,
+    ).toBe(false);
+    expect(db.statements).toEqual([]);
+    expect(events()).toEqual([]);
+  });
+
+  it("user-initiated: a failed Stripe cancellation aborts before any local delete — no line", async () => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const userId = "user-cancel-failed-CANARY";
+    // A live subscription: the guard has to cancel it first.
+    const db = deletionDatabase({
+      locked: {
+        [userId]: lockedMirror({ status: "active", access_end_at: null }),
+      },
+    });
+    const result = await deleteOwnedAccount({
+      userId,
+      sessionCreatedAt: RECENT,
+      confirm: "DELETE",
+      now: NOW,
+      env: process.env,
+      pool: db.pool,
+      cancelSubscription: async () => {
+        // The shape of a raw Stripe error: never a log line's business.
+        throw new Error("StripeUnavailableError: CANARY raw error text");
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "DEPENDENCY_UNAVAILABLE" },
+    });
+    // Rolled back while the mirror lock was held; the user row was never read.
+    expect(db.statements).toEqual([
+      "BEGIN",
+      expect.stringContaining('FROM "subscription"'),
+      "ROLLBACK",
+    ]);
+    expect(events()).toEqual([]);
+  });
+
+  it("user-initiated: a deletion that fails mid-transaction rolls back and writes no line", async () => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const userId = "user-db-failed-CANARY";
+    const db = deletionDatabase({
+      locked: { [userId]: lockedMirror() },
+      failing: [userId],
+    });
+    const result = await deleteOwnedAccount({
+      userId,
+      sessionCreatedAt: RECENT,
+      confirm: "DELETE",
+      now: NOW,
+      env: process.env,
+      pool: db.pool,
+      cancelSubscription,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "INTERNAL" } });
+    expect(db.statements.at(-1)).toBe("ROLLBACK");
+    expect(events()).toEqual([]);
+  });
+
+  it("self-host deletes without composing Stripe — one line labeled selfhost", async () => {
+    process.env.DEPLOYMENT_MODE = "selfhost";
+    const userId = "user-selfhost-CANARY";
+    const db = deletionDatabase({});
+    const result = await deleteOwnedAccount({
+      userId,
+      sessionCreatedAt: RECENT,
+      confirm: "DELETE",
+      now: NOW,
+      env: process.env,
+      pool: db.pool,
+      cancelSubscription,
+    });
+    expect(result).toEqual({ ok: true, data: { deleted: true } });
+    // No mirror statement at all: the billing guard is never composed.
+    expect(
+      db.statements.filter((text) => text.includes('"subscription"')),
+    ).toEqual([]);
+    expect(stripeCalls).toEqual([]);
+    expect(events()).toEqual([LINE("selfhost")]);
+  });
+
+  it("an unknown mode deletes nothing and writes no line", async () => {
+    delete process.env.DEPLOYMENT_MODE;
+    const userId = "user-unknown-mode-CANARY";
+    const db = deletionDatabase({});
+    const result = await deleteOwnedAccount({
+      userId,
+      sessionCreatedAt: RECENT,
+      confirm: "DELETE",
+      now: NOW,
+      env: process.env,
+      pool: db.pool,
+      cancelSubscription,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "DEPENDENCY_UNAVAILABLE" },
+    });
+    expect(db.statements).toEqual([]);
+    expect(events()).toEqual([]);
+  });
+
+  it("retention purge: a real batch writes NOTHING to the structured log — its deletions are the count in its own one record", async () => {
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const ids = {
+      deleted: "purge-deleted-CANARY",
+      recovered: "purge-recovered-CANARY",
+      missing: "purge-missing-CANARY",
+      failed: "purge-failed-CANARY",
+    };
+    const db = deletionDatabase({
+      // The selection snapshot: all four look eligible.
+      candidates: Object.values(ids).map((user_id) => ({
+        user_id,
+        ...lockedMirror(),
+      })),
+      locked: {
+        [ids.deleted]: lockedMirror(),
+        // Access returned since the selection: the locked row no longer
+        // selects the account, so nothing is canceled or deleted.
+        [ids.recovered]: lockedMirror({
+          status: "active",
+          access_end_at: null,
+        }),
+        [ids.failed]: lockedMirror(),
+      },
+      missing: [ids.missing],
+      failing: [ids.failed],
+    });
+    const summary = await runRetentionPurge({
+      pool: db.pool,
+      now: NOW,
+      limit: 10,
+      env: process.env,
+      cancelSubscription,
+    });
+    expect(summary.counts).toMatchObject({
+      selected: 4,
+      deleted: 1,
+      skippedChanged: 2,
+      skippedDbFailed: 1,
+    });
+    expect(stripeCalls).toEqual([]);
+
+    // The purge is an unattended command. It does not write `account.deleted`:
+    // with no identifier allowed on a line, one per account could not tell
+    // accounts apart, and would only repeat this count a thousand times.
+    expect(events()).toEqual([]);
+    // The count is where the operator reads it: #31's own single record.
+    const record = JSON.parse(formatPurgeLogRecord(summary, NOW)) as {
+      event: string;
+      counts: Record<string, number>;
+    };
+    expect(record.event).toBe("retention.purge");
+    expect(record.counts.deleted).toBe(1);
+    for (const canary of [
+      "CANARY",
+      "care-log.example",
+      ...Object.values(ids),
+    ]) {
+      expect(lines.join(), canary).not.toContain(canary);
+      expect(JSON.stringify(record), canary).not.toContain(canary);
+    }
+  });
+
+  it("retention purge: a dry run, self-host and an unknown mode write none either", async () => {
+    const db = deletionDatabase({
+      candidates: [{ user_id: "purge-nop-CANARY", ...lockedMirror() }],
+    });
+    process.env.DEPLOYMENT_MODE = "cloud";
+    const dry = await runRetentionPurge({
+      pool: db.pool,
+      now: NOW,
+      dryRun: true,
+      env: process.env,
+      cancelSubscription,
+    });
+    expect(dry.outcome).toBe("dry_run_ok");
+    expect(dry.counts.wouldDelete).toBe(1);
+    // Only the candidate SELECT ran: no connection was even opened.
+    expect(db.statements).toEqual([
+      expect.stringContaining('FROM "subscription"'),
+    ]);
+
+    process.env.DEPLOYMENT_MODE = "selfhost";
+    expect(
+      (await runRetentionPurge({ pool: db.pool, now: NOW, env: process.env }))
+        .outcome,
+    ).toBe("noop_selfhost");
+    delete process.env.DEPLOYMENT_MODE;
+    expect(
+      (await runRetentionPurge({ pool: db.pool, now: NOW, env: process.env }))
+        .outcome,
+    ).toBe("aborted_invalid_mode");
+
+    expect(db.statements).toHaveLength(1);
+    expect(stripeCalls).toEqual([]);
     expect(events()).toEqual([]);
   });
 });

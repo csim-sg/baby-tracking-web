@@ -394,6 +394,14 @@ describe("D5 verbatim deep copies", () => {
       entries: [],
     });
     expect(oddDocument.logs[0].config_snapshot).toEqual(odd);
+    // An absent stored value exports as JSON null, never as a dropped key.
+    const absent = toExportLog({ ...logRow(), configSnapshot: undefined }, []);
+    expect(absent).toHaveProperty("config_snapshot", null);
+  });
+
+  it("ordering comparators report identical keys as equal", () => {
+    const child = toExportChild(childRow({}));
+    expect(compareChildren(child, { ...child })).toBe(0);
   });
 });
 

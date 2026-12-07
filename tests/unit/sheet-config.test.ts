@@ -108,6 +108,17 @@ describe("validateTemplateConfig — AC-2 invalid classes", () => {
     }
   });
 
+  it("rejects a non-text label and a label that is blank after trimming", () => {
+    const result = validateTemplateConfig(
+      validConfig({ items: [item({ label: 7 }), item({ label: "   " })] }),
+    );
+    expect(result).toHaveProperty("problems");
+    if ("problems" in result) {
+      expect(result.problems["items.0.label"]).toMatch(/text/i);
+      expect(result.problems["items.1.label"]).toMatch(/at least 1/i);
+    }
+  });
+
   it("rejects an unknown root key", () => {
     const result = validateTemplateConfig(validConfig({ sneaky: true }));
     expect(result).toHaveProperty("problems");
@@ -357,6 +368,7 @@ describe("snapshotTemplateConfig — D7 snapshot contract", () => {
       DEFAULT_ITEM_ICONS.breastfeeding,
       DEFAULT_ITEM_ICONS.temperature,
     ]);
+    expect(DEFAULT_TEMPLATE_CONFIG.items.map((entry) => entry.icon)).not.toContain(NO_ICON);
     expect(DEFAULT_TEMPLATE_CONFIG.daysPerPage).toBe(2);
     expect(DEFAULT_TEMPLATE_CONFIG.mainLanguage).toBe("English");
     expect(DEFAULT_TEMPLATE_CONFIG.subLanguage).toBe("中文");

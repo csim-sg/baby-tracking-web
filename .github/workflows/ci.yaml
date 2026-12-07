@@ -25,10 +25,9 @@ jobs:
 
   # Blocking gate: the DB-less unit suite ONLY (npx vitest run tests/unit).
   # Deliberately path-filtered so the DB-gated integration files under
-  # tests/integration/ are never counted as passing evidence — running the
-  # integration suite in CI (PostgreSQL service container) is residual
-  # issue #35, not this slice. The full log is published as a durable
-  # artifact even when the suite fails.
+  # tests/integration/ are never counted as passing evidence here — they run
+  # in the `integration` job below against a real PostgreSQL 16. The full log
+  # is published as a durable artifact even when the suite fails.
   unit:
     runs-on: ubuntu-24.04
     steps:
@@ -49,6 +48,57 @@ jobs:
         with:
           name: unit-tests-log
           path: ${{ runner.temp }}/unit-tests.log
+          retention-days: 30
+
+  # Blocking gate (issue #35): unit + integration projects against a
+  # disposable PostgreSQL 16 service container, with the critical-module
+  # 100% branch thresholds from vitest.config.ts. `npm run test:coverage`
+  # fails on any failed, skipped or todo test and when no test ran, so a
+  # missing database can never turn this job green. Each test file runs in
+  # its own clone of a freshly migrated template database. The database
+  # credentials are CI-only and must not be substrings of migrate output
+  # (tests/integration/observability.test.ts asserts they never appear).
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tb_ci_runner
+          POSTGRES_PASSWORD: tb_ci_disposable_pw
+          POSTGRES_DB: tb_ci_base
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tb_ci_runner -d tb_ci_base"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://tb_ci_runner:tb_ci_disposable_pw@127.0.0.1:5432/tb_ci_base
+      TEST_REPORT_DIR: test-results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run unit + integration suites with critical-module coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$TEST_REPORT_DIR"
+          npm run test:coverage 2>&1 | tee "$TEST_REPORT_DIR/integration-tests.log"
+      - name: Upload test reports and coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-reports
+          path: |
+            test-results/
+            coverage/
           retention-days: 30
 
   verify:

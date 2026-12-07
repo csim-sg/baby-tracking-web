@@ -186,8 +186,10 @@ docker compose -f compose.selfhost.yaml up -d
 ```
 
 To restore onto a new machine, set up `.env` and the checkout first, start
-only the database (`docker compose -f compose.selfhost.yaml up -d postgres`),
-run the `pg_restore` command above, then `up -d` the whole stack. The
+only the database and wait until it is healthy
+(`docker compose -f compose.selfhost.yaml up -d --wait postgres`), run the
+`pg_restore` command above, then `up -d` the whole stack. The new
+`AUTH_SECRET` signs everyone out; passwords keep working. The
 migration job brings a backup from an older version up to the current schema.
 Restoring a backup taken with a newer version into an older version is not
 supported.

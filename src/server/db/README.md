@@ -178,7 +178,10 @@ covers container-run execution from a clean checkout.
 - Unit: `tests/unit/database-check.test.ts` (probe outcomes, sanitization,
   registration idempotency; no database required).
 - Integration: `tests/integration/schema.test.ts` — requires a disposable
-  PostgreSQL 16 at `TEST_DATABASE_URL`; skipped when unset. Covers the real
+  PostgreSQL 16 at `TEST_DATABASE_URL` (role with `CREATEDB`: the harness in
+  `tests/integration/harness/` migrates a template database per run and
+  clones it per test file); skipped when unset under plain `npm test`,
+  a failure under `npm run test:integration`. Covers the real
   command's empty-database apply + no-op re-run, catalog introspection
   (columns, composite owner FKs, `ON DELETE SET NULL (template_id)`,
   uniques, check, indexes), two-account cross-owner rejection, template

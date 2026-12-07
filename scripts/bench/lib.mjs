@@ -130,11 +130,19 @@ export async function launchBrowser() {
 }
 
 /**
- * Signs up through the REAL /sign-up page (self-host no-SMTP shape: the
- * account is immediately ready) and returns the browser-captured RPC base
- * path plus the session cookie header for Node-side fetch calls.
+ * Signs up through the REAL /sign-up page and returns the browser-captured
+ * RPC base path plus the session cookie header for Node-side fetch calls.
+ * In the self-host no-SMTP shape the account is immediately ready; with
+ * `requireSession: false` (cloud, verification pending) the cookie header
+ * may be empty and the caller signs in once the email is verified.
  */
-export async function signUpAndGetSession(browser, baseUrl, email, password) {
+export async function signUpAndGetSession(
+  browser,
+  baseUrl,
+  email,
+  password,
+  { requireSession = true } = {},
+) {
   const context = await browser.newContext();
   await context.addInitScript(() => {
     window.__rpcLog = [];
@@ -172,11 +180,34 @@ export async function signUpAndGetSession(browser, baseUrl, email, password) {
   const cookieHeader = cookies
     .map((cookie) => `${cookie.name}=${cookie.value}`)
     .join("; ");
-  if (!cookieHeader) {
+  if (!cookieHeader && requireSession) {
     throw new Error("no session cookie was issued by sign-up");
   }
   await page.close();
   return { context, rpcBase, cookieHeader };
+}
+
+/**
+ * Signs in through the real Better Auth endpoint (same-origin request) and
+ * returns the session cookie header.
+ */
+export async function signInOverHttp(baseUrl, email, password) {
+  const response = await fetch(new URL("/api/auth/sign-in/email", baseUrl), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: baseUrl },
+    body: JSON.stringify({ email, password }),
+  });
+  if (response.status !== 200) {
+    throw new Error(`sign-in failed: HTTP ${response.status} ${await response.text()}`);
+  }
+  const cookieHeader = response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+  if (!cookieHeader) {
+    throw new Error("no session cookie was issued by sign-in");
+  }
+  return cookieHeader;
 }
 
 /**

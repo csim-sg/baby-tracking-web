@@ -7,9 +7,7 @@
 // Reference topology used here (recorded in the result file): ONE app
 // instance (the production Nitro build) and ONE PostgreSQL 16 container on
 // the SAME physical host, reached over loopback — no SSH tunnel or
-// cross-machine hop in the measured path. Cloud billing/entitlement
-// overhead is NOT measured (#29 is unmerged) and the final integrated
-// TR-01 claim stays with residual #35.
+// cross-machine hop in the measured path.
 //
 // Usage (build first; the server must already be running):
 //   npm run build
@@ -17,6 +15,15 @@
 //     APP_URL=http://127.0.0.1:PORT PORT=PORT npm run start &
 //   DATABASE_URL=… node scripts/bench/tr01-core.mjs \
 //     --base-url http://127.0.0.1:PORT --out scripts/bench/results/tr01-core.json
+//
+// `--mode cloud` (issue #35) measures the integrated cloud path: run the
+// server with DEPLOYMENT_MODE=cloud, CLOUD_APP_ENABLED=true, SMTP_* pointed
+// at a local SMTP sink and STRIPE_* test values with STRIPE_API_BASE at a
+// dead local port. The account signs up through the real page, its email is
+// marked verified and an active, fresh subscription mirror row is attached
+// via SQL (data setup), and it then signs in through the real Better Auth
+// endpoint — so every measured operation also runs the entitlement
+// composition (mirror read + status mapping) in front of the care service.
 //
 // Seeded shape: one authenticated account (real sign-up page), 9 permanent
 // child profiles, 5 sheet templates, 40 day logs (unique child/date), and
@@ -38,6 +45,7 @@ import { Pool } from "pg";
 import {
   launchBrowser,
   signUpAndGetSession,
+  signInOverHttp,
   extractFnIds,
   makeRpc,
   firstUuid,
@@ -57,6 +65,7 @@ const { values } = parseArgs({
     reads: { type: "string", default: "50" },
     cycles: { type: "string", default: "40" },
     "entry-samples": { type: "string", default: "25" },
+    mode: { type: "string", default: "selfhost" },
   },
   strict: true,
 });
@@ -65,6 +74,11 @@ const baseUrl = values["base-url"].replace(/\/$/, "");
 const READ_SAMPLES = Number(values.reads);
 const CYCLES = Number(values.cycles);
 const ENTRY_SAMPLES = Number(values["entry-samples"]);
+const MODE = values.mode;
+if (MODE !== "selfhost" && MODE !== "cloud") {
+  console.error("--mode must be selfhost or cloud");
+  process.exit(2);
+}
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
   console.error("DATABASE_URL (disposable PostgreSQL 16) is required");
@@ -100,18 +114,27 @@ async function main() {
 
   const browser = await launchBrowser();
   const email = `bench-tr01-${Date.now()}@test.example`;
-  const { context, rpcBase, cookieHeader } = await signUpAndGetSession(
-    browser,
-    baseUrl,
-    email,
-    PASSWORD,
-  );
+  const signedUp = await signUpAndGetSession(browser, baseUrl, email, PASSWORD, {
+    requireSession: MODE === "selfhost",
+  });
+  const { rpcBase } = signedUp;
+  let { cookieHeader } = signedUp;
   const { rows: userRows } = await pool.query(
     'SELECT id FROM "user" WHERE email = $1',
     [email],
   );
   const userId = userRows[0]?.id;
   if (!userId) fail("bench user row not found after sign-up");
+  if (MODE === "cloud") {
+    await pool.query('UPDATE "user" SET "emailVerified" = true WHERE "id" = $1', [userId]);
+    await pool.query(
+      `INSERT INTO "subscription" ("user_id", "stripe_customer_id", "stripe_subscription_id",
+         "price_id", "status", "current_period_end", "updated_at")
+       VALUES ($1, $2, $3, $4, 'active', now() + interval '30 days', now())`,
+      [userId, `cus_bench_${Date.now()}`, `sub_bench_${Date.now()}`, process.env.STRIPE_PRICE_ID ?? "price_bench"],
+    );
+    cookieHeader = await signInOverHttp(baseUrl, email, PASSWORD);
+  }
 
   // ---------------------------------------------------------------- seed
   const children = [];
@@ -172,7 +195,7 @@ async function main() {
   ]);
   const rpc = makeRpc({ baseUrl, rpcBase, cookieHeader, fnIds });
 
-  const errorCodes = ['"VALIDATION"', '"NOT_FOUND"', '"INTERNAL"', '"RATE_LIMITED"', '"UNAUTHENTICATED"', '"FORBIDDEN"', '"CONFLICT"', '"LIMIT"'];
+  const errorCodes = ['"VALIDATION"', '"NOT_FOUND"', '"INTERNAL"', '"RATE_LIMITED"', '"UNAUTHENTICATED"', '"FORBIDDEN"', '"PAYMENT_REQUIRED"', '"CONFLICT"', '"LIMIT"'];
   function assertOk(result, label, mustContain) {
     if (result.status !== 200) fail(`${label}: HTTP ${result.status}`);
     if (errorCodes.some((code) => result.body.includes(code))) {
@@ -288,18 +311,23 @@ async function main() {
   const summary = {};
   for (const [name, list] of Object.entries(samples)) summary[name] = stats(list);
   const result = {
-    benchmark: "TR-01 core-path latency (issue #67, early slice of #35)",
+    benchmark: `TR-01 authenticated operation latency (${MODE} mode)`,
     requirement: "SPEC TR-01: p95 ≤ 300 ms and p99 ≤ 1 s per authenticated operation",
     recordedAt: new Date().toISOString(),
     commit: gitRev(),
     toolchain: toolVersions(),
     database: { version: pg, url: redactDatabaseUrl(DATABASE_URL) },
-    topology:
-      "one app instance (production Nitro build, self-host mode) and one PostgreSQL 16 container on the SAME host, loopback measured path; no tunnel",
-    mode: "selfhost (cloud billing/entitlement overhead NOT measured — #29 unmerged)",
+    topology: `one app instance (production Nitro build, ${MODE} mode) and one PostgreSQL 16 container on the SAME host, loopback measured path; no tunnel`,
+    mode:
+      MODE === "cloud"
+        ? "cloud, launch-enabled: every measured call composes entitlement (active, fresh subscription mirror; no Stripe call in the measured path)"
+        : "selfhost (entitlement composes as `full` without reading billing state)",
     hostDbClockOffsetMs: Number(skew.toFixed(0)),
     seededShape: {
-      account: "one authenticated account (real sign-up page)",
+      account:
+        MODE === "cloud"
+          ? "one authenticated account (real sign-up page, email verified + active subscription mirror via SQL, real sign-in endpoint)"
+          : "one authenticated account (real sign-up page)",
       children: 9,
       templates: 5 + 1,
       logs: 40 + 1,

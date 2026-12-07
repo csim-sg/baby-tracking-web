@@ -111,7 +111,7 @@ async function main() {
   const mapHits = stateHits.filter((hit) => /new Map\(/.test(hit.text));
   const mutatingSets = stateHits
     .filter((hit) => /new Set\(/.test(hit.text))
-    .map((hit) => hit.text.match(/const\s+([A-Za-z0-9_]+)\s*=\s*new Set\(/)?.[1])
+    .map((hit) => hit.text.match(/const\s+([A-Za-z0-9_]+)\s*(?::[^=]+)?=\s*new Set\(/)?.[1])
     .filter((name) =>
       name
         ? findIn(serverFiles, new RegExp(`${name}\\.(add|delete|clear)\\(`)).length > 0

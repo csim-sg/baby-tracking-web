@@ -143,7 +143,10 @@ export async function signUpAndGetSession(
   password,
   { requireSession = true } = {},
 ) {
-  const context = await browser.newContext();
+  // Cloud runs sit behind a local TLS terminator with a self-signed cert.
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: new URL(baseUrl).protocol === "https:",
+  });
   await context.addInitScript(() => {
     window.__rpcLog = [];
     const originalFetch = window.fetch.bind(window);
@@ -188,22 +191,21 @@ export async function signUpAndGetSession(
 }
 
 /**
- * Signs in through the real Better Auth endpoint (same-origin request) and
- * returns the session cookie header.
+ * Signs in through the REAL /sign-in page in an existing browser context
+ * (auth runs through server functions — there is no /api/auth endpoint)
+ * and returns the session cookie header.
  */
-export async function signInOverHttp(baseUrl, email, password) {
-  const response = await fetch(new URL("/api/auth/sign-in/email", baseUrl), {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: baseUrl },
-    body: JSON.stringify({ email, password }),
-  });
-  if (response.status !== 200) {
-    throw new Error(`sign-in failed: HTTP ${response.status} ${await response.text()}`);
-  }
-  const cookieHeader = response.headers
-    .getSetCookie()
-    .map((cookie) => cookie.split(";")[0])
+export async function signInWithBrowser(context, baseUrl, email, password) {
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/sign-in`, { waitUntil: "load" });
+  await page.fill("#email", email);
+  await page.fill("#password", password);
+  await page.click("button[type=submit]");
+  await page.waitForURL((url) => url.pathname.startsWith("/app"), { timeout: 20000 });
+  const cookieHeader = (await context.cookies())
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
     .join("; ");
+  await page.close();
   if (!cookieHeader) {
     throw new Error("no session cookie was issued by sign-in");
   }
@@ -213,7 +215,7 @@ export async function signInOverHttp(baseUrl, email, password) {
 /**
  * A timed RPC caller against the production build. Every call carries the
  * session cookie, the TanStack RPC headers and a same-origin `Origin`
- * (guardMutation's same-origin control), so the measured path is the real
+ * (POST) or `Referer` (GET), so the measured path is the real
  * authenticated server pipeline: HTTP → gates → session → limiter →
  * service → PostgreSQL → serialized envelope.
  */
@@ -234,6 +236,9 @@ export function makeRpc({ baseUrl, rpcBase, cookieHeader, fnIds }) {
     let init;
     if (isGet) {
       url.searchParams.set("payload", payload);
+      // A same-origin browser GET sends Referer, not Origin; the RPC
+      // security middleware (#34) requires one of the two.
+      headers.referer = new URL("/app", baseUrl).href;
       init = { method: "GET", headers };
     } else {
       headers["content-type"] = "application/json";

@@ -45,7 +45,7 @@ import { Pool } from "pg";
 import {
   launchBrowser,
   signUpAndGetSession,
-  signInOverHttp,
+  signInWithBrowser,
   extractFnIds,
   makeRpc,
   firstUuid,
@@ -133,7 +133,7 @@ async function main() {
        VALUES ($1, $2, $3, $4, 'active', now() + interval '30 days', now())`,
       [userId, `cus_bench_${Date.now()}`, `sub_bench_${Date.now()}`, process.env.STRIPE_PRICE_ID ?? "price_bench"],
     );
-    cookieHeader = await signInOverHttp(baseUrl, email, PASSWORD);
+    cookieHeader = await signInWithBrowser(signedUp.context, baseUrl, email, PASSWORD);
   }
 
   // ---------------------------------------------------------------- seed
@@ -326,7 +326,7 @@ async function main() {
     seededShape: {
       account:
         MODE === "cloud"
-          ? "one authenticated account (real sign-up page, email verified + active subscription mirror via SQL, real sign-in endpoint)"
+          ? "one authenticated account (real sign-up page, email verified + active subscription mirror via SQL, real sign-in page)"
           : "one authenticated account (real sign-up page)",
       children: 9,
       templates: 5 + 1,

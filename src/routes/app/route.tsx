@@ -63,66 +63,64 @@ export const Route = createFileRoute("/app")({
   component: AppShell,
 });
 
+const NAV_LINK_CLASS =
+  "inline-flex min-h-11 min-w-11 items-center justify-center rounded px-1 font-medium text-ui-green underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green";
+
 function AppShell() {
   const { session, billingEnabled } = Route.useRouteContext();
   return (
     <div className="min-h-screen bg-stone-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-10 focus:rounded-lg focus:bg-white focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-ui-green focus:shadow"
+      >
+        Skip to main content
+      </a>
       <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2">
           <a
             href="/app"
-            className="font-display text-lg font-extrabold text-stone-900"
+            className="inline-flex min-h-11 items-center font-display text-lg font-extrabold text-stone-900"
           >
             Toddlebook
           </a>
           <nav
             aria-label="App"
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
+            className="flex flex-wrap items-center gap-x-3 text-sm"
           >
-            <a
-              href="/app"
-              className="font-medium text-control-green underline-offset-2 hover:underline"
-            >
+            <a href="/app" className={NAV_LINK_CLASS}>
               Dashboard
             </a>
-            <a
-              href="/app/logs"
-              className="font-medium text-control-green underline-offset-2 hover:underline"
-            >
+            <a href="/app/logs" className={NAV_LINK_CLASS}>
               Logs
             </a>
-            <a
-              href="/app/templates"
-              className="font-medium text-control-green underline-offset-2 hover:underline"
-            >
+            <a href="/app/templates" className={NAV_LINK_CLASS}>
               Templates
             </a>
             {billingEnabled && (
-              <a
-                href="/app/billing"
-                className="font-medium text-control-green underline-offset-2 hover:underline"
-              >
+              <a href="/app/billing" className={NAV_LINK_CLASS}>
                 Billing
               </a>
             )}
-            <a
-              href="/app/settings"
-              className="font-medium text-control-green underline-offset-2 hover:underline"
-            >
+            <a href="/app/settings" className={NAV_LINK_CLASS}>
               Settings
             </a>
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-3xl px-4 py-8 focus:outline-none"
+      >
         <Outlet />
       </main>
-      <footer className="mx-auto max-w-3xl px-4 pb-10 text-xs text-[--color-label-ink]">
-        Signed in as {session.user.email}
+      <footer className="mx-auto max-w-3xl px-4 pb-10 text-xs text-ui-ink">
+        <span className="break-all">Signed in as {session.user.email}</span>
         {" · "}
         <a
           href="/"
-          className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
         >
           Free printable sheet
         </a>

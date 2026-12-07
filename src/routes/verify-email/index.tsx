@@ -22,6 +22,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/verify-email/")({
+  head: () => ({ meta: [{ title: "Verify email — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     token: typeof search.token === "string" ? search.token : undefined,
     status: typeof search.status === "string" ? search.status : undefined,
@@ -90,7 +91,7 @@ function TokenConsumer({ token }: { token: string }) {
           </Notice>
           <p className="text-sm">
             <a
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-ui-green underline-offset-2 hover:underline"
               href="/app"
             >
               Continue to Toddlebook
@@ -103,7 +104,7 @@ function TokenConsumer({ token }: { token: string }) {
           <Notice tone="error">{state.message}</Notice>
           <p className="text-sm">
             <a
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-ui-green underline-offset-2 hover:underline"
               href="/sign-in"
             >
               Back to sign-in
@@ -163,7 +164,7 @@ function PendingPanel({ email }: { email: string }) {
       <p className="text-sm text-stone-600">
         Wrong account?{" "}
         <a
-          className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="font-medium text-ui-green underline-offset-2 hover:underline"
           href="/sign-in"
         >
           Sign in with another account

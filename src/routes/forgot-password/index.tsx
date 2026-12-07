@@ -17,6 +17,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/forgot-password/")({
+  head: () => ({ meta: [{ title: "Forgot password — Toddlebook" }] }),
   component: ForgotPasswordPage,
 });
 
@@ -56,7 +57,7 @@ function ForgotPasswordPage() {
         <>
           Remembered it?{" "}
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href="/sign-in"
           >
             Sign in

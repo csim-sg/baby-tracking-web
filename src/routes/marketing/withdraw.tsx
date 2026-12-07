@@ -57,7 +57,7 @@ function WithdrawPage() {
         <p className="text-sm text-stone-700">
           This page is not available right now.
         </p>
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           <a href="/" className="underline underline-offset-2">
             Back to Toddlebook
           </a>
@@ -77,7 +77,7 @@ function WithdrawPage() {
           for 30 days after they are created. A current link is available in
           Settings after signing in.
         </p>
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           <a href="/" className="underline underline-offset-2">
             Back to Toddlebook
           </a>
@@ -96,7 +96,7 @@ function WithdrawPage() {
         for optional product suggestions. Nothing is withdrawn until you confirm
         below; you can grant consent again later in Settings.
       </p>
-      <p className="text-xs text-stone-500">
+      <p className="text-xs text-ui-ink">
         No sign-in is required. This link works once.
       </p>
       <form
@@ -111,12 +111,12 @@ function WithdrawPage() {
         />
         <button
           type="submit"
-          className="self-start rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+          className="self-start rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
         >
           Confirm withdrawal
         </button>
       </form>
-      <p className="text-xs text-stone-500">
+      <p className="text-xs text-ui-ink">
         <a href="/" className="underline underline-offset-2">
           Back to Toddlebook
         </a>

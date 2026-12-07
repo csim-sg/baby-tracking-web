@@ -18,6 +18,7 @@ import type { ChildProfileView } from "../../../server/care/children";
 import { envelopeMessage } from "../../-auth-ui";
 
 export const Route = createFileRoute("/app/logs/")({
+  head: () => ({ meta: [{ title: "Day logs — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     child: typeof search.child === "string" ? search.child : undefined,
   }),
@@ -138,7 +139,7 @@ function HistoryPage() {
                   : "/app/logs",
               );
             }}
-            className="mt-1 w-64 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 w-full sm:w-64 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             <option value="">All children</option>
             {children.ok &&
@@ -167,7 +168,7 @@ function HistoryPage() {
             type="button"
             onClick={onLoadMore}
             disabled={loadingMore}
-            className="self-start rounded-lg border border-[--color-control-line] px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-60"
+            className="self-start rounded-lg border border-[--color-control-line] min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-60"
           >
             {loadingMore ? "Loading…" : "Load more"}
           </button>
@@ -193,7 +194,7 @@ function HistoryPage() {
             Add a child profile first —{" "}
             <a
               href="/app"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+              className="font-medium text-ui-green underline-offset-2 hover:underline"
             >
               go to child profiles
             </a>
@@ -215,7 +216,7 @@ function HistoryPage() {
                 id="new-log-child"
                 value={newChild}
                 onChange={(event) => setNewChild(event.target.value)}
-                className="mt-1 w-56 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full sm:w-56 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
               >
                 {children.ok &&
                   children.data.map((entry) => (
@@ -237,13 +238,13 @@ function HistoryPage() {
                 type="date"
                 value={newDate}
                 onChange={(event) => setNewDate(event.target.value)}
-                className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                 required
               />
             </div>
             <button
               type="submit"
-              className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[--color-control-green]"
+              className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
             >
               Open editor
             </button>
@@ -261,18 +262,18 @@ function LogRow({ entry }: { entry: LogListItem }) {
         <span className="flex flex-col">
           <a
             href={`/app/logs/${entry.logDate}?child=${encodeURIComponent(entry.childId)}`}
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
           >
             {entry.logDate} — {entry.childNickname}
           </a>
-          <span className="text-xs text-stone-500">
+          <span className="text-xs text-ui-ink">
             {entry.entryCount} {entry.entryCount === 1 ? "entry" : "entries"} ·
             last updated {formatTimestamp(entry.updatedAt)}
           </span>
         </span>
         <a
           href={`/app/logs/${entry.logDate}?child=${encodeURIComponent(entry.childId)}`}
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           Open
         </a>

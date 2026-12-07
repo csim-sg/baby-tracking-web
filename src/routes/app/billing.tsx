@@ -40,6 +40,7 @@ type BillingSearch = {
 };
 
 export const Route = createFileRoute("/app/billing")({
+  head: () => ({ meta: [{ title: "Billing — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>): BillingSearch => ({
     checkout:
       search.checkout === "success" || search.checkout === "canceled"
@@ -284,7 +285,7 @@ function BillingPage() {
             <div>
               <a
                 href="/app"
-                className="inline-flex min-h-11 items-center rounded-lg bg-control-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+                className="inline-flex min-h-11 items-center rounded-lg bg-ui-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
               >
                 Go to Dashboard
               </a>
@@ -319,7 +320,7 @@ function BillingPage() {
                 on the{" "}
                 <a
                   href="/"
-                  className="font-medium text-control-green underline-offset-2 hover:underline"
+                  className="font-medium text-ui-green underline-offset-2 hover:underline"
                 >
                   home page
                 </a>{" "}
@@ -330,14 +331,14 @@ function BillingPage() {
                   type="button"
                   onClick={onStartCheckout}
                   disabled={pendingAction !== null}
-                  className="min-h-11 cursor-pointer rounded-lg bg-control-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-control-green disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 cursor-pointer rounded-lg bg-ui-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pendingAction === "checkout"
                     ? "Opening Stripe Checkout…"
                     : `Subscribe — ${CLOUD_PLAN_COPY.perPeriodCompact}`}
                 </button>
               </div>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-ui-ink">
                 You will complete payment on Stripe-hosted Checkout. Card
                 details never touch Toddlebook.
               </p>
@@ -356,14 +357,14 @@ function BillingPage() {
                   type="button"
                   onClick={onStartCheckout}
                   disabled={pendingAction !== null}
-                  className="min-h-11 cursor-pointer rounded-lg bg-control-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-control-green disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 cursor-pointer rounded-lg bg-ui-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pendingAction === "checkout"
                     ? "Opening Stripe Checkout…"
                     : `Subscribe — ${CLOUD_PLAN_COPY.perPeriodCompact}`}
                 </button>
               </div>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-ui-ink">
                 Payment is handled on Stripe-hosted Checkout. Card details never
                 touch Toddlebook.
               </p>
@@ -384,14 +385,14 @@ function BillingPage() {
                   type="button"
                   onClick={onOpenPortal}
                   disabled={pendingAction !== null}
-                  className="min-h-11 cursor-pointer rounded-lg bg-control-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-control-green disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 cursor-pointer rounded-lg bg-ui-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pendingAction === "portal"
                     ? "Opening Billing Portal…"
                     : "Manage billing in Stripe"}
                 </button>
               </div>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-ui-ink">
                 Use the Stripe Billing Portal to update your payment method,
                 view invoices and receipts, or cancel at the end of your current
                 paid period.
@@ -417,7 +418,7 @@ function BillingPage() {
                   type="button"
                   onClick={onOpenPortal}
                   disabled={pendingAction !== null}
-                  className="min-h-11 cursor-pointer rounded-lg border border-control-line bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-control-green disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 cursor-pointer rounded-lg border border-control-line bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pendingAction === "portal"
                     ? "Opening Billing Portal…"
@@ -425,7 +426,7 @@ function BillingPage() {
                 </button>
                 <a
                   href="/app/settings"
-                  className="text-sm font-medium text-control-green underline-offset-2 hover:underline"
+                  className="text-sm font-medium text-ui-green underline-offset-2 hover:underline"
                 >
                   Export your data in Settings
                 </a>
@@ -451,7 +452,7 @@ function BillingPage() {
                   type="button"
                   onClick={onOpenPortal}
                   disabled={pendingAction !== null}
-                  className="min-h-11 cursor-pointer rounded-lg bg-control-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-control-green disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 cursor-pointer rounded-lg bg-ui-green px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pendingAction === "portal"
                     ? "Opening Billing Portal…"
@@ -517,7 +518,7 @@ function BillingPage() {
               path — export a JSON copy from{" "}
               <a
                 href="/app/settings"
-                className="font-medium text-control-green underline-offset-2 hover:underline"
+                className="font-medium text-ui-green underline-offset-2 hover:underline"
               >
                 Settings
               </a>{" "}

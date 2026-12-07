@@ -17,6 +17,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/sign-in/")({
+  head: () => ({ meta: [{ title: "Sign in — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     return: typeof search.return === "string" ? search.return : undefined,
   }),
@@ -61,7 +62,7 @@ function SignInPage() {
         <>
           No account yet?{" "}
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href={
               returnParam
                 ? `/sign-up?return=${encodeURIComponent(returnParam)}`
@@ -99,7 +100,7 @@ function SignInPage() {
       </form>
       <p className="text-sm text-stone-600">
         <a
-          className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center font-medium text-ui-green underline-offset-2 hover:underline"
           href="/forgot-password"
         >
           Forgot your password?

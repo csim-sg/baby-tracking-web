@@ -18,6 +18,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/reset-password/")({
+  head: () => ({ meta: [{ title: "Reset password — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     token: typeof search.token === "string" ? search.token : undefined,
   }),
@@ -75,7 +76,7 @@ function ResetPasswordPage() {
             autoComplete="new-password"
             required
           />
-          <p className="text-xs text-stone-500">12–128 characters.</p>
+          <p className="text-xs text-ui-ink">12–128 characters.</p>
           {message && <Notice tone="error">{message}</Notice>}
           {success && (
             <Notice tone="success">
@@ -89,7 +90,7 @@ function ResetPasswordPage() {
       {(success || !token) && (
         <p className="text-sm">
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href="/sign-in"
           >
             Go to sign-in

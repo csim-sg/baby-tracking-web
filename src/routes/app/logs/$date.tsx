@@ -36,6 +36,7 @@ import { getLogFn } from "../../../server/care/logs-fns";
 import { envelopeMessage } from "../../-auth-ui";
 
 export const Route = createFileRoute("/app/logs/$date")({
+  head: () => ({ meta: [{ title: "Day log — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     child: typeof search.child === "string" ? search.child : undefined,
   }),
@@ -105,7 +106,7 @@ function LogEditorPage() {
         </p>
         <a
           href="/app/logs"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All logs
         </a>
@@ -123,7 +124,7 @@ function LogEditorPage() {
         </p>
         <a
           href="/app/logs"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All logs
         </a>
@@ -210,7 +211,7 @@ function CreateLogForm({
           Add a child profile first —{" "}
           <a
             href="/app"
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
           >
             go to child profiles
           </a>
@@ -229,7 +230,7 @@ function CreateLogForm({
           Logs start from one of your saved templates —{" "}
           <a
             href="/app/templates"
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
           >
             create a template
           </a>{" "}
@@ -247,7 +248,7 @@ function CreateLogForm({
         </h1>
         <a
           href="/app/logs"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All logs
         </a>
@@ -276,7 +277,7 @@ function CreateLogForm({
             id="new-log-child-select"
             value={childId}
             onChange={(event) => setChildId(event.target.value)}
-            className="mt-1 w-56 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 w-full sm:w-56 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             {children.map((child) => (
               <option key={child.id} value={child.id}>
@@ -296,7 +297,7 @@ function CreateLogForm({
             id="new-log-template-select"
             value={templateId}
             onChange={(event) => setTemplateId(event.target.value)}
-            className="mt-1 w-64 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 w-full sm:w-64 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             {templates.map((template) => (
               <option key={template.id} value={template.id}>
@@ -308,7 +309,7 @@ function CreateLogForm({
         <button
           type="submit"
           disabled={pending}
-          className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+          className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
         >
           {pending ? "Creating…" : "Create log"}
         </button>
@@ -537,7 +538,7 @@ function LogEditor({ log }: { log: LogView }) {
         </h1>
         <a
           href="/app/logs"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All logs
         </a>
@@ -577,7 +578,7 @@ function LogEditor({ log }: { log: LogView }) {
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="ml-2 font-semibold underline underline-offset-2"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 ml-2 font-semibold underline underline-offset-2"
             >
               Reload latest
             </button>
@@ -585,7 +586,7 @@ function LogEditor({ log }: { log: LogView }) {
         </div>
       )}
       {pendingKey && (
-        <p role="status" className="text-xs font-medium text-stone-500">
+        <p role="status" className="text-xs font-medium text-ui-ink">
           Saving…
         </p>
       )}
@@ -612,7 +613,7 @@ function LogEditor({ log }: { log: LogView }) {
               >
                 {item.label}
                 {item.translation && (
-                  <span className="ml-2 text-sm font-medium text-stone-500">
+                  <span className="ml-2 text-sm font-medium text-ui-ink">
                     {item.translation}
                   </span>
                 )}
@@ -630,11 +631,11 @@ function LogEditor({ log }: { log: LogView }) {
                           onSubmit={onEditSave}
                           className="flex flex-col gap-2"
                         >
-                          <span className="flex flex-wrap items-end gap-2">
+                          <span className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
                             <span>
                               <label
                                 htmlFor={`edit-item-${entry.id}`}
-                                className="block text-xs font-medium text-stone-700"
+                                className="block text-sm font-medium text-stone-800"
                               >
                                 Item
                               </label>
@@ -647,7 +648,7 @@ function LogEditor({ log }: { log: LogView }) {
                                     itemIndex: Number(event.target.value),
                                   })
                                 }
-                                className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                                className="mt-1 w-full sm:w-auto rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                               >
                                 {log.config.items.map((option, optionIndex) => (
                                   <option key={optionIndex} value={optionIndex}>
@@ -659,7 +660,7 @@ function LogEditor({ log }: { log: LogView }) {
                             <span>
                               <label
                                 htmlFor={`edit-time-${entry.id}`}
-                                className="block text-xs font-medium text-stone-700"
+                                className="block text-sm font-medium text-stone-800"
                               >
                                 Time
                               </label>
@@ -674,14 +675,14 @@ function LogEditor({ log }: { log: LogView }) {
                                     time: event.target.value,
                                   })
                                 }
-                                className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                                className="mt-1 w-full sm:w-auto rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                                 required
                               />
                             </span>
                             <span>
                               <label
                                 htmlFor={`edit-value-${entry.id}`}
-                                className="block text-xs font-medium text-stone-700"
+                                className="block text-sm font-medium text-stone-800"
                               >
                                 Value (optional)
                               </label>
@@ -696,14 +697,14 @@ function LogEditor({ log }: { log: LogView }) {
                                     value: event.target.value,
                                   })
                                 }
-                                className="mt-1 w-40 rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                                className="mt-1 w-full sm:w-40 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                               />
                             </span>
                           </span>
                           <span>
                             <label
                               htmlFor={`edit-note-${entry.id}`}
-                              className="block text-xs font-medium text-stone-700"
+                              className="block text-sm font-medium text-stone-800"
                             >
                               Note (optional, not medical advice)
                             </label>
@@ -718,21 +719,21 @@ function LogEditor({ log }: { log: LogView }) {
                                   note: event.target.value,
                                 })
                               }
-                              className="mt-1 w-full rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                              className="mt-1 w-full rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                             />
                           </span>
                           <span className="flex gap-2">
                             <button
                               type="submit"
                               disabled={pendingKey !== null}
-                              className="rounded-lg bg-[--color-control-green] px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                              className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
                             >
                               Save entry
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditing(null)}
-                              className="rounded-lg border border-[--color-control-line] px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                              className="rounded-lg border border-[--color-control-line] min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                             >
                               Cancel
                             </button>
@@ -755,7 +756,7 @@ function LogEditor({ log }: { log: LogView }) {
                             <button
                               type="button"
                               onClick={() => openEdit(entry)}
-                              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-ui-green underline-offset-2 hover:underline"
                             >
                               Edit
                             </button>
@@ -763,7 +764,7 @@ function LogEditor({ log }: { log: LogView }) {
                               type="button"
                               onClick={() => onDeleteEntry(entry)}
                               disabled={pendingKey !== null}
-                              className="font-medium text-red-700 underline-offset-2 hover:underline disabled:opacity-60"
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-red-700 underline-offset-2 hover:underline disabled:opacity-60"
                             >
                               Delete
                             </button>
@@ -777,12 +778,12 @@ function LogEditor({ log }: { log: LogView }) {
 
               <form
                 onSubmit={(event) => onAddEntry(event, index)}
-                className="flex flex-wrap items-end gap-2 border-t border-dashed border-[--color-control-line] pt-2"
+                className="flex flex-col gap-3 border-t border-dashed border-[--color-control-line] pt-3 sm:flex-row sm:flex-wrap sm:items-end"
               >
                 <span>
                   <label
                     htmlFor={`add-time-${index}`}
-                    className="block text-xs font-medium text-stone-700"
+                    className="block text-sm font-medium text-stone-800"
                   >
                     Add at time
                   </label>
@@ -794,14 +795,14 @@ function LogEditor({ log }: { log: LogView }) {
                     onChange={(event) =>
                       patchAddForm(index, { time: event.target.value })
                     }
-                    className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                    className="mt-1 w-full sm:w-auto rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                     required
                   />
                 </span>
                 <span>
                   <label
                     htmlFor={`add-value-${index}`}
-                    className="block text-xs font-medium text-stone-700"
+                    className="block text-sm font-medium text-stone-800"
                   >
                     Value (optional)
                   </label>
@@ -813,13 +814,13 @@ function LogEditor({ log }: { log: LogView }) {
                     onChange={(event) =>
                       patchAddForm(index, { value: event.target.value })
                     }
-                    className="mt-1 w-40 rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                    className="mt-1 w-full sm:w-40 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                   />
                 </span>
-                <span className="min-w-48 flex-1">
+                <span className="min-w-0 sm:min-w-48 sm:flex-1">
                   <label
                     htmlFor={`add-note-${index}`}
-                    className="block text-xs font-medium text-stone-700"
+                    className="block text-sm font-medium text-stone-800"
                   >
                     Note (optional, not medical advice)
                   </label>
@@ -831,13 +832,13 @@ function LogEditor({ log }: { log: LogView }) {
                     onChange={(event) =>
                       patchAddForm(index, { note: event.target.value })
                     }
-                    className="mt-1 w-full rounded-lg border border-[--color-control-line] bg-white px-2 py-1.5 text-sm"
+                    className="mt-1 w-full rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                   />
                 </span>
                 <button
                   type="submit"
                   disabled={pendingKey !== null}
-                  className="rounded-lg border border-[--color-control-green] px-3 py-1.5 text-sm font-semibold text-[--color-control-green] hover:bg-[--color-active-wash] disabled:opacity-60"
+                  className="rounded-lg border border-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-ui-green hover:bg-[--color-active-wash] disabled:opacity-60"
                 >
                   Add entry
                 </button>
@@ -871,14 +872,14 @@ function LogEditor({ log }: { log: LogView }) {
               <button
                 type="submit"
                 disabled={pendingKey !== null}
-                className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                className="rounded-lg bg-red-700 min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
               >
                 Delete log
               </button>
               <button
                 type="button"
                 onClick={() => setDeletingLog(false)}
-                className="rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                className="rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
               >
                 Cancel
               </button>
@@ -888,7 +889,7 @@ function LogEditor({ log }: { log: LogView }) {
           <button
             type="button"
             onClick={() => setDeletingLog(true)}
-            className="self-start text-sm font-medium text-red-700 underline-offset-2 hover:underline"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 self-start text-sm font-medium text-red-700 underline-offset-2 hover:underline"
           >
             Delete log…
           </button>

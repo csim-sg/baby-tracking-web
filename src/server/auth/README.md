@@ -126,8 +126,9 @@ and deletes every `session` row for the user. It is a committed script
 (`scripts/reset-password.mjs`) — NOT an HTTP surface: no route, handler, or
 server function exposes it, and it is not part of the built server output
 (`scripts/` is not copied into `.output`). Cloud operators use it only as a
-documented break-glass procedure. Image packaging of the command is issue
-#37 (ADR-002 §6).
+documented break-glass procedure. The runtime image carries it
+(`node scripts/reset-password.mjs` inside the app container, ADR-002 §6); the
+self-host procedure is in `SELF-HOSTING.md`.
 
 ## Trusted proxies and client IPs
 

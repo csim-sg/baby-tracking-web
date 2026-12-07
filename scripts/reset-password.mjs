@@ -7,7 +7,8 @@
  * handler or server function exposes it, and it is not part of the built
  * server output (scripts/ are not copied into .output). Cloud operators use
  * it only as a documented break-glass procedure; self-host operators use it
- * as THE recovery path when SMTP is absent. Image packaging is issue #37.
+ * as THE recovery path when SMTP is absent. The runtime image carries it
+ * (`node scripts/reset-password.mjs` in the app container; SELF-HOSTING.md).
  *
  * Usage:
  *   npm run reset-password -- <email> <new-password>

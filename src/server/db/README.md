@@ -166,12 +166,16 @@ access). No new table is created — the schema keeps the ten-table SPEC
 set plus the disclosed `rate_limit` counter and the marketing consent
 tables (`0003_marketing_consent.sql`, issue #53).
 
-## Packaging note (issue #37)
+## Packaging (issue #37)
 
-The current Dockerfile copies only `.output`; carrying the migration
-command, its SQL assets, and the runtime dependencies inside the production
-image is ADR-002 §6 packaging work owned by #37, not #23. #23's evidence
-covers container-run execution from a clean checkout.
+The runtime image carries the migration command, its SQL assets, the
+TypeScript modules it loads and the production dependencies
+(`node --experimental-strip-types scripts/migrate.mjs` inside the image).
+`compose.selfhost.yaml` runs it as the one-shot `migrate` job before the app
+starts; the app still starts when the job fails, and readiness stays false
+until the schema is complete. `tests/unit/runtime-image-assets.test.ts` fails
+when the Dockerfile misses a module the command imports. Operator steps are
+in `SELF-HOSTING.md`.
 
 ## Tests
 

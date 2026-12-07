@@ -1,0 +1,55 @@
+{
+  "record": "TR-02 300-entry filled-print leg — re-run of the committed harness scripts/e2e/log-print.mjs on the integrated tree (#24–#34 merged; issue #35)",
+  "harness": "scripts/e2e/log-print.mjs",
+  "harnessProvenance": "last changed by PR #50 (issue #27, squash 64f73e9f39c251ab0290a2ebc4a5ca4e35f5172c); unchanged in the measured tree",
+  "measuredSourceCommit": "bcd03f89ed89106e7d92e2aa73e26867f117afd4",
+  "measuredSourceNote": "the harness ran against the production build of this exact source tree (HEAD at run time); the commit recording this file adds only scripts/bench/results/**",
+  "hostClass": "development host (NOT the reference environment)",
+  "recordedAt": "2026-12-07T08:02:00Z",
+  "command": "BASE_URL=http://127.0.0.1:4795 DATABASE_URL=<redacted disposable PG16> ARTIFACT_DIR=/tmp/issue35-logprint node scripts/e2e/log-print.mjs",
+  "exitCode": 0,
+  "checks": {
+    "passed": 88,
+    "failed": 0
+  },
+  "environment": {
+    "node": "v24.12.0",
+    "npm": "11.6.2",
+    "platform": "linux-x64",
+    "browser": "Google Chrome 158.0.8127.107",
+    "pdfTooling": "poppler 24.02.0 (pdftoppm/pdfinfo/pdftotext)",
+    "database": {
+      "version": "PostgreSQL 16.13",
+      "url": "postgres://127.0.0.1:55435/tb_bench_print (credentials redacted; fresh disposable DB migrated from empty for this run)"
+    },
+    "topology": "one app instance (production Nitro build of the measured commit, self-host mode) and one PostgreSQL 16 container on the SAME host, loopback; no tunnel"
+  },
+  "renderBudgetMs": 2000,
+  "measured": {
+    "small": {
+      "pages": 2
+    },
+    "bulk": {
+      "entries": 300,
+      "pages": 10,
+      "responseMs": 23,
+      "loadMs": 78,
+      "printLayoutMs": 35
+    },
+    "dense": {
+      "entries": 300,
+      "pages": 10,
+      "withinBudget": true,
+      "rasterDpi": 300,
+      "rasterMarks": 300
+    },
+    "tier": {
+      "entries": 14,
+      "pages": 2
+    }
+  },
+  "sampleCount": "one run; each timing is a single measurement per fixture (the harness gates each against the 2000 ms budget)",
+  "budgetPass": true,
+  "artifactsNote": "full run log, generated PDFs, 300 dpi raster crops and screenshots are session-local under /tmp/issue35-logprint/ and are intentionally not committed (fixture entries only; no child data, no secrets)",
+  "previousRecord": "scripts/bench/results/tr02-print-leg.json (#67, measured at 18c79e3 before #29–#34 merged)"
+}

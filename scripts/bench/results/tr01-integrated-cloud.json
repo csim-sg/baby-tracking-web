@@ -1,0 +1,193 @@
+{
+  "benchmark": "TR-01 authenticated operation latency (cloud mode)",
+  "requirement": "SPEC TR-01: p95 ≤ 300 ms and p99 ≤ 1 s per authenticated operation",
+  "recordedAt": "2026-12-07T07:59:35.148Z",
+  "commit": "bcd03f89ed89106e7d92e2aa73e26867f117afd4",
+  "toolchain": {
+    "node": "v24.12.0",
+    "platform": "linux-x64",
+    "npm": "11.6.2"
+  },
+  "database": {
+    "version": "PostgreSQL 16.13",
+    "url": "postgres://127.0.0.1:55435/tb_bench_cloud"
+  },
+  "topology": "one app instance (production Nitro build, cloud mode) and one PostgreSQL 16 container on the SAME host, loopback measured path; no tunnel",
+  "mode": "cloud, launch-enabled: every measured call composes entitlement (active, fresh subscription mirror; no Stripe call in the measured path)",
+  "hostDbClockOffsetMs": 0,
+  "seededShape": {
+    "account": "one authenticated account (real sign-up page, email verified + active subscription mirror via SQL, real sign-in page)",
+    "children": 9,
+    "templates": 6,
+    "logs": 41,
+    "entries": 10000,
+    "note": "seeded via SQL as data setup; every measured operation is a real authenticated RPC call"
+  },
+  "samplesPerOperation": {
+    "reads": 50,
+    "mutationCycles": 40,
+    "entryOperations": 25,
+    "note": "children.get does not exist as a separate server function (children.list is the only children read); logs.update does not exist (FR-17 immutable snapshot); entries have no separate list read (served by logs.get)"
+  },
+  "rateLimitNote": "only entry writes are rate-limited (30/10 min per account); rate_limit rows were cleared BETWEEN the three entry sample groups so sampling stays inside the policy budget; the limiter itself ran in every measured operation",
+  "results": {
+    "children.list": {
+      "n": 50,
+      "min": 3.6,
+      "p50": 4.3,
+      "p95": 5.5,
+      "p99": 6.3,
+      "max": 6.3,
+      "mean": 4.5
+    },
+    "templates.list": {
+      "n": 50,
+      "min": 3.7,
+      "p50": 4.1,
+      "p95": 5.9,
+      "p99": 7,
+      "max": 7,
+      "mean": 4.4
+    },
+    "templates.get": {
+      "n": 90,
+      "min": 2.8,
+      "p50": 3.9,
+      "p95": 5.1,
+      "p99": 5.9,
+      "max": 5.9,
+      "mean": 4
+    },
+    "logs.list": {
+      "n": 50,
+      "min": 5.3,
+      "p50": 6.2,
+      "p95": 7.8,
+      "p99": 9.8,
+      "max": 9.8,
+      "mean": 6.4
+    },
+    "logs.get": {
+      "n": 90,
+      "min": 3.1,
+      "p50": 6.7,
+      "p95": 9.2,
+      "p99": 11.3,
+      "max": 11.3,
+      "mean": 6.1
+    },
+    "children.create": {
+      "n": 40,
+      "min": 4,
+      "p50": 5.3,
+      "p95": 6.5,
+      "p99": 11,
+      "max": 11,
+      "mean": 5.5
+    },
+    "children.update": {
+      "n": 40,
+      "min": 3.5,
+      "p50": 4.7,
+      "p95": 5.4,
+      "p99": 6.2,
+      "max": 6.2,
+      "mean": 4.7
+    },
+    "children.delete": {
+      "n": 40,
+      "min": 3.8,
+      "p50": 5.1,
+      "p95": 6.2,
+      "p99": 6.6,
+      "max": 6.6,
+      "mean": 5.2
+    },
+    "templates.create": {
+      "n": 40,
+      "min": 4.1,
+      "p50": 5.6,
+      "p95": 6.8,
+      "p99": 7.1,
+      "max": 7.1,
+      "mean": 5.5
+    },
+    "templates.update": {
+      "n": 40,
+      "min": 3.5,
+      "p50": 4.7,
+      "p95": 5.8,
+      "p99": 6.2,
+      "max": 6.2,
+      "mean": 4.8
+    },
+    "templates.delete": {
+      "n": 40,
+      "min": 3.3,
+      "p50": 4.7,
+      "p95": 5.1,
+      "p99": 5.9,
+      "max": 5.9,
+      "mean": 4.6
+    },
+    "logs.create": {
+      "n": 40,
+      "min": 4.6,
+      "p50": 6.4,
+      "p95": 7.3,
+      "p99": 7.4,
+      "max": 7.4,
+      "mean": 6.3
+    },
+    "logs.delete": {
+      "n": 40,
+      "min": 3.3,
+      "p50": 4.7,
+      "p95": 5.2,
+      "p99": 5.6,
+      "max": 5.6,
+      "mean": 4.5
+    },
+    "entries.create": {
+      "n": 25,
+      "min": 6,
+      "p50": 7.4,
+      "p95": 10.1,
+      "p99": 10.2,
+      "max": 10.2,
+      "mean": 7.7
+    },
+    "entries.update": {
+      "n": 25,
+      "min": 7.7,
+      "p50": 8.7,
+      "p95": 10.3,
+      "p99": 10.6,
+      "max": 10.6,
+      "mean": 8.7
+    },
+    "entries.delete": {
+      "n": 25,
+      "min": 6,
+      "p50": 7.2,
+      "p95": 8.9,
+      "p99": 9.2,
+      "max": 9.2,
+      "mean": 7.3
+    }
+  },
+  "budgets": {
+    "p95Ms": 300,
+    "p99Ms": 1000,
+    "pass": true
+  },
+  "annotation": {
+    "addedAfterRun": true,
+    "issue": "#35",
+    "hostClass": "development host (NOT the reference environment): Linux x64, Node v24.12.0, Google Chrome 158.0.8127.107, PostgreSQL 16.13 (docker postgres:16) on the same host",
+    "command": "NODE_EXTRA_CA_CERTS=<local self-signed cert> DATABASE_URL=<redacted disposable PG16, fresh database migrated from empty> node scripts/bench/tr01-core.mjs --mode cloud --base-url https://127.0.0.1:4794 --out scripts/bench/results/tr01-integrated-cloud.json",
+    "server": "DEPLOYMENT_MODE=cloud, CLOUD_APP_ENABLED=true, APP_URL=https://127.0.0.1:4794, SMTP_* -> local Mailpit, hermetic Stripe (sk_test placeholder, STRIPE_API_BASE=http://127.0.0.1:9)",
+    "tls": "cloud requires an https APP_URL, so the measured path includes a local Node TLS terminator (127.0.0.1:4794 -> app on :4793, self-signed cert, TCP pass-through; not committed — same pattern as scripts/e2e/billing.mjs). The topology string above predates that front and omits it.",
+    "previousRecord": "scripts/bench/results/tr01-core.json (#67 at 18c79e3, before #29–#34 merged)"
+  }
+}

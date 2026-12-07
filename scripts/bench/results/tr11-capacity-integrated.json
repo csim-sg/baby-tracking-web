@@ -1,0 +1,133 @@
+{
+  "benchmark": "TR-11 capacity exercise (issue #67, early slice of #35)",
+  "requirement": "SPEC TR-11: schema and queries support ≥100 accounts, 10 children per account, 50 templates, one log per child/day, 300 entries per log without redesign",
+  "recordedAt": "2026-12-07T07:58:53.972Z",
+  "commit": "bcd03f89ed89106e7d92e2aa73e26867f117afd4",
+  "toolchain": {
+    "node": "v24.12.0",
+    "platform": "linux-x64",
+    "npm": "11.6.2"
+  },
+  "database": {
+    "version": "PostgreSQL 16.13",
+    "url": "postgres://127.0.0.1:55435/tb_bench_cap"
+  },
+  "topology": "one app instance (production build, self-host) + PostgreSQL 16 container on the SAME host, loopback",
+  "hostDbClockOffsetMs": 0,
+  "seededShape": {
+    "phaseA": "one account at per-account maximum density: 10 children, 50 templates, 10 logs (one per child, unique dates), 300 entries per log (3000 entries)",
+    "phaseB": "100 additional accounts, each 1 child, 2 templates, 1 log, 3 entries (SQL-seeded; user rows inserted into the Better Auth user table)",
+    "databaseTotals": {
+      "users": 101,
+      "children": 110,
+      "templates": 250,
+      "logs": 110,
+      "entries": 3300
+    }
+  },
+  "capsExercised": {
+    "template51st": {
+      "status": 200,
+      "limited": true
+    },
+    "child11th": {
+      "status": 200,
+      "limited": true
+    },
+    "entry301st": {
+      "status": 200,
+      "limited": true
+    },
+    "note": "LIMIT envelopes returned by the real authenticated RPC surface at the recorded caps (templates 50, children 10, entries 300 per log)"
+  },
+  "ownerIsolationAtScale": {
+    "childrenListEmpty": true,
+    "templatesListEmpty": true,
+    "logsListEmpty": true
+  },
+  "readLatency": {
+    "atDensity": {
+      "children.list": {
+        "n": 20,
+        "min": 4.1,
+        "p50": 4.6,
+        "p95": 7.9,
+        "p99": 25.2,
+        "max": 25.2,
+        "mean": 6.1
+      },
+      "templates.list": {
+        "n": 20,
+        "min": 4.6,
+        "p50": 5.1,
+        "p95": 8,
+        "p99": 8,
+        "max": 8,
+        "mean": 5.6
+      },
+      "logs.list": {
+        "n": 20,
+        "min": 4.8,
+        "p50": 5,
+        "p95": 5.7,
+        "p99": 8.2,
+        "max": 8.2,
+        "mean": 5.2
+      },
+      "logs.get(300-entry log)": {
+        "n": 20,
+        "min": 6.8,
+        "p50": 7.7,
+        "p95": 8.9,
+        "p99": 9.1,
+        "max": 9.1,
+        "mean": 7.8
+      }
+    },
+    "afterPopulation": {
+      "childrenList": {
+        "n": 20,
+        "min": 2.7,
+        "p50": 3.2,
+        "p95": 3.9,
+        "p99": 3.9,
+        "max": 3.9,
+        "mean": 3.2
+      },
+      "templatesList": {
+        "n": 20,
+        "min": 3.6,
+        "p50": 4,
+        "p95": 4.4,
+        "p99": 4.6,
+        "max": 4.6,
+        "mean": 4
+      },
+      "logsList": {
+        "n": 20,
+        "min": 4,
+        "p50": 4.2,
+        "p95": 4.6,
+        "p99": 4.9,
+        "max": 4.9,
+        "mean": 4.2
+      }
+    },
+    "samplesPerOperation": 20
+  },
+  "limitations": [
+    "one log per child/day is exercised at 10 logs for the density account (10 children × 1 day each) — the per-account cap combination, not every calendar day",
+    "population accounts are SQL-seeded (user rows inserted directly), not signed-up through auth — capacity is a schema/query property, so seeding is representative for TR-11",
+    "no autoscaling, queue, cache, or read-replica requirement is introduced or measured (per TR-11)",
+    "cloud billing/entitlement overhead is unmeasured (#29 unmerged); final integrated TR-11 confirmation stays with residual #35"
+  ],
+  "pass": true,
+  "annotation": {
+    "addedAfterRun": true,
+    "issue": "#35",
+    "hostClass": "development host (NOT the reference environment): Linux x64, Node v24.12.0, Google Chrome 158.0.8127.107, PostgreSQL 16.13 (docker postgres:16) on the same host",
+    "command": "DATABASE_URL=<redacted disposable PG16, fresh database migrated from empty> node scripts/bench/tr11-capacity.mjs --base-url http://127.0.0.1:4792 --out scripts/bench/results/tr11-capacity-integrated.json",
+    "server": "DEPLOYMENT_MODE=selfhost, no SMTP, own fresh database",
+    "previousRecord": "scripts/bench/results/tr11-capacity.json (#67 at 18c79e3, before #29–#34 merged)"
+  }
+}

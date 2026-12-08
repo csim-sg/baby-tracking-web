@@ -56,6 +56,8 @@ const ALLOWED_CANARIES: Record<string, string[]> = {
   ],
   "tests/unit/auth-email.test.ts": ["sub.example.co"],
   "tests/unit/auth-library-log.test.ts": ["b.co"],
+  // Public support copy asserts the published Antpolis mailboxes (SPEC-003).
+  "tests/unit/public-pages.test.ts": ["antpolis.com"],
 };
 
 function scannedFiles(dir: string): string[] {

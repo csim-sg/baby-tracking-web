@@ -1,0 +1,83 @@
+# Self-hosted Toddlebook: the app plus PostgreSQL 16 (issue #37). This is the
+# one supported self-host path; SELF-HOSTING.md covers setup, HTTPS, SMTP,
+# backups, restores and upgrades.
+#
+#   cp .env.example .env    # then set POSTGRES_PASSWORD and AUTH_SECRET
+#   docker compose -f compose.selfhost.yaml up -d --build
+#
+# Self-host never reads Stripe and has no billing; no analytics or telemetry
+# is configured. compose.yaml and compose.prod.yaml are unrelated.
+name: toddlebook-selfhost
+
+x-toddlebook-image: &toddlebook-image ${TODDLEBOOK_IMAGE:-toddlebook:selfhost-local}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: toddlebook
+      POSTGRES_USER: toddlebook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toddlebook -d toddlebook"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # One-shot migration job. It runs on every `up` (a no-op once the schema is
+  # current) and exits; it never runs inside the app process.
+  migrate:
+    image: *toddlebook-image
+    build: .
+    command: ["node", "--experimental-strip-types", "scripts/migrate.mjs"]
+    restart: "no"
+    environment:
+      DEPLOYMENT_MODE: selfhost
+      DATABASE_URL: postgres://toddlebook:${POSTGRES_PASSWORD}@postgres:5432/toddlebook
+      APP_URL: ${APP_URL:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    image: *toddlebook-image
+    restart: unless-stopped
+    environment:
+      DEPLOYMENT_MODE: selfhost
+      DATABASE_URL: postgres://toddlebook:${POSTGRES_PASSWORD}@postgres:5432/toddlebook
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in .env (see .env.example)}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    ports:
+      - "${TODDLEBOOK_BIND_ADDRESS:-127.0.0.1}:${TODDLEBOOK_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # Start after the migration job, but also when it fails: `/` keeps
+      # serving and the digital routes fail closed until the schema is
+      # current (readiness probes it on every request).
+      migrate:
+        condition: service_completed_successfully
+        required: false
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres-data:

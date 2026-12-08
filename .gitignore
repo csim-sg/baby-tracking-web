@@ -2,6 +2,7 @@ node_modules/
 dist/
 .output/
 .env*
+!.env.example
 secrets/*
 !secrets/*.enc.env
 .DS_Store

@@ -31,6 +31,10 @@ docker compose down
 
 To use another host port, change the left side of `3000:3000` in `compose.yaml`.
 
+This container serves the printable sheet only. To run your own instance with
+accounts and digital care logs (the app plus PostgreSQL 16, no billing), follow
+[`SELF-HOSTING.md`](SELF-HOSTING.md) and `compose.selfhost.yaml`.
+
 ## CI and production deployment
 
 CI on pull requests and pushes to `main`/`new-main` installs dependencies,

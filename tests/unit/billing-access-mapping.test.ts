@@ -91,6 +91,12 @@ describe("mapMirrorAccess (FR-33 status mapping; controlled clock)", () => {
       mapMirrorAccess(row({ status: "past_due", paymentFailedAt: NOW }), NOW),
     ).toBe("full");
   });
+
+  it("past_due without a recorded payment_failed_at starts the grace now", () => {
+    expect(
+      mapMirrorAccess(row({ status: "past_due", paymentFailedAt: null }), NOW),
+    ).toBe("full");
+  });
   it("past_due after the grace, and the locked statuses, never grant access", () => {
     const longAgo = new Date(NOW.getTime() - FAILED_RENEWAL_GRACE_MS - 1);
     for (const status of [

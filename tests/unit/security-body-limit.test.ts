@@ -243,4 +243,45 @@ describe("requestWithBufferedBody", () => {
     expect(await request.text()).toBe("");
     await expect(request.json()).rejects.toThrow();
   });
+
+  it("serves blob() and defaults the content type to JSON when none is declared", async () => {
+    const request = requestWithBufferedBody(
+      { method: "POST" },
+      encoder.encode('{"a":1}'),
+    ) as unknown as Pick<Request, "blob" | "json">;
+    const blob = await request.blob();
+    expect(blob.type).toBe("application/json");
+    expect(await blob.text()).toBe('{"a":1}');
+    expect(await request.json()).toEqual({ a: 1 });
+  });
+
+  it("serves bytes() through arrayBuffer() on runtimes without Response#bytes", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Response.prototype, "bytes");
+    Object.defineProperty(Response.prototype, "bytes", {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      const bytes = encoder.encode("abc");
+      const request = buffered(new FakeRequest("text/plain"), bytes);
+      expect(await request.bytes?.()).toEqual(bytes);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(Response.prototype, "bytes", descriptor);
+      } else {
+        delete (Response.prototype as { bytes?: unknown }).bytes;
+      }
+    }
+  });
+
+  it("binds pass-through methods to the ORIGINAL object", () => {
+    class WithMethod extends FakeRequest {
+      #secret = "peer-only";
+      reveal() {
+        return this.#secret;
+      }
+    }
+    const request = buffered(new WithMethod("application/json"), new Uint8Array(0));
+    expect(request.reveal()).toBe("peer-only");
+  });
 });

@@ -166,6 +166,9 @@ describe("history cursor codec (D12)", () => {
       encodeHistoryCursor({ date: "2026-11-29", id: "nope" }),
       JSON.stringify({ date: "2026-11-29" }),
       encodeURIComponent(JSON.stringify({ date: "2026-11-29", id: goodId, extra: 1 })),
+      encodeURIComponent("5"),
+      encodeURIComponent("null"),
+      encodeURIComponent(JSON.stringify(["2026-11-29", goodId])),
       undefined,
       12345,
     ]) {

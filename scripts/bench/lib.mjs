@@ -130,12 +130,23 @@ export async function launchBrowser() {
 }
 
 /**
- * Signs up through the REAL /sign-up page (self-host no-SMTP shape: the
- * account is immediately ready) and returns the browser-captured RPC base
- * path plus the session cookie header for Node-side fetch calls.
+ * Signs up through the REAL /sign-up page and returns the browser-captured
+ * RPC base path plus the session cookie header for Node-side fetch calls.
+ * In the self-host no-SMTP shape the account is immediately ready; with
+ * `requireSession: false` (cloud, verification pending) the cookie header
+ * may be empty and the caller signs in once the email is verified.
  */
-export async function signUpAndGetSession(browser, baseUrl, email, password) {
-  const context = await browser.newContext();
+export async function signUpAndGetSession(
+  browser,
+  baseUrl,
+  email,
+  password,
+  { requireSession = true } = {},
+) {
+  // Cloud runs sit behind a local TLS terminator with a self-signed cert.
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: new URL(baseUrl).protocol === "https:",
+  });
   await context.addInitScript(() => {
     window.__rpcLog = [];
     const originalFetch = window.fetch.bind(window);
@@ -172,7 +183,7 @@ export async function signUpAndGetSession(browser, baseUrl, email, password) {
   const cookieHeader = cookies
     .map((cookie) => `${cookie.name}=${cookie.value}`)
     .join("; ");
-  if (!cookieHeader) {
+  if (!cookieHeader && requireSession) {
     throw new Error("no session cookie was issued by sign-up");
   }
   await page.close();
@@ -180,9 +191,31 @@ export async function signUpAndGetSession(browser, baseUrl, email, password) {
 }
 
 /**
+ * Signs in through the REAL /sign-in page in an existing browser context
+ * (auth runs through server functions — there is no /api/auth endpoint)
+ * and returns the session cookie header.
+ */
+export async function signInWithBrowser(context, baseUrl, email, password) {
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/sign-in`, { waitUntil: "load" });
+  await page.fill("#email", email);
+  await page.fill("#password", password);
+  await page.click("button[type=submit]");
+  await page.waitForURL((url) => url.pathname.startsWith("/app"), { timeout: 20000 });
+  const cookieHeader = (await context.cookies())
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
+    .join("; ");
+  await page.close();
+  if (!cookieHeader) {
+    throw new Error("no session cookie was issued by sign-in");
+  }
+  return cookieHeader;
+}
+
+/**
  * A timed RPC caller against the production build. Every call carries the
  * session cookie, the TanStack RPC headers and a same-origin `Origin`
- * (guardMutation's same-origin control), so the measured path is the real
+ * (POST) or `Referer` (GET), so the measured path is the real
  * authenticated server pipeline: HTTP → gates → session → limiter →
  * service → PostgreSQL → serialized envelope.
  */
@@ -203,6 +236,9 @@ export function makeRpc({ baseUrl, rpcBase, cookieHeader, fnIds }) {
     let init;
     if (isGet) {
       url.searchParams.set("payload", payload);
+      // A same-origin browser GET sends Referer, not Origin; the RPC
+      // security middleware (#34) requires one of the two.
+      headers.referer = new URL("/app", baseUrl).href;
       init = { method: "GET", headers };
     } else {
       headers["content-type"] = "application/json";

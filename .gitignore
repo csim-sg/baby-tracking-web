@@ -8,3 +8,5 @@ secrets/*
 .DS_Store
 scripts/parity/artifacts/
 .tanstack/
+coverage/
+test-results/

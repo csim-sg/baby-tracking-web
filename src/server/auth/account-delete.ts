@@ -60,7 +60,7 @@ export const ACCOUNT_DELETE_CONFIRMATION = "DELETE";
 
 /** FR-10: honest message shown when Stripe cancellation fails and deletion aborts. */
 export const ACCOUNT_DELETE_STRIPE_FAILURE_MESSAGE =
-  "We could not cancel your subscription right now, so your account and data were not deleted. Please try again or contact support.";
+  "We could not cancel your subscription right now, so your account and data were not deleted. Please try again or contact support@antpolis.com.";
 
 const ALLOWED_DELETE_KEYS = new Set(["confirm", "password"]);
 

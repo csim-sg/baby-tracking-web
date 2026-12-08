@@ -116,14 +116,45 @@ function AppShell() {
         <Outlet />
       </main>
       <footer className="mx-auto max-w-3xl px-4 pb-10 text-xs text-ui-ink">
-        <span className="break-all">Signed in as {session.user.email}</span>
-        {" · "}
-        <a
-          href="/"
-          className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="break-all">Signed in as {session.user.email}</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Free printable sheet
+          </a>
+        </div>
+        <nav
+          aria-label="Policies and support"
+          className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"
         >
-          Free printable sheet
-        </a>
+          <a
+            href="/pricing"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Pricing
+          </a>
+          <a
+            href="/privacy"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Privacy
+          </a>
+          <a
+            href="/terms"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Terms
+          </a>
+          <a
+            href="/support"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Support
+          </a>
+        </nav>
       </footer>
     </div>
   );

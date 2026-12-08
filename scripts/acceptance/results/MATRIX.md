@@ -1,6 +1,6 @@
 # Issue #36 acceptance matrix
 
-- Commit: `6f58803c732ceedd54161d20e93b6912e06eda9f`
+- Commit: `d3a9cbc4bb8ae450e586f0c455a4933a1cba52bc`
 - Recorded: 2026-12-08T10:08:24.828Z
 - Node: v24.22.3
 - Chrome: Google Chrome 158.0.8127.107

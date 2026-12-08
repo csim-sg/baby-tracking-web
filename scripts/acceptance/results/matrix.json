@@ -2,7 +2,7 @@
   "issue": 36,
   "title": "T19 \u2014 Self-host/core E2E, smoke and acceptance evidence",
   "recordedAt": "2026-12-08T10:08:24.828Z",
-  "commit": "6f58803c732ceedd54161d20e93b6912e06eda9f",
+  "commit": "d3a9cbc4bb8ae450e586f0c455a4933a1cba52bc",
   "toolchain": {
     "node": "v24.22.3",
     "platform": "linux-x64",

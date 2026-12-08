@@ -1168,9 +1168,19 @@ describe("structural guardrails (no backend coupling)", () => {
       join("src", "server", "server-flags.ts"),
       "utf8",
     );
-    expect(flags).toContain('pathname === "/"');
+    // GTM enablement lives in analytics-boundary; server-flags only forwards
+    // the document pathname into gtmEnabledForPath (issue #33/#63 boundary).
+    expect(flags).toContain("gtmEnabledForPath");
     for (const path of PUBLIC_PAGE_PATHS) {
       expect(flags).not.toContain(`"${path}"`);
+    }
+    const boundary = readFileSync(
+      join("src", "server", "analytics-boundary.ts"),
+      "utf8",
+    );
+    expect(boundary).toContain('pathname === "/"');
+    for (const path of PUBLIC_PAGE_PATHS) {
+      expect(boundary).not.toContain(`"${path}"`);
     }
     const root = readFileSync(join(ROUTE_DIR, "__root.tsx"), "utf8");
     expect(root).toContain("getPublicRenderFlags");

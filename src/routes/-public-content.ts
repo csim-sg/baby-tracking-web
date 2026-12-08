@@ -40,16 +40,16 @@
  * - `strategist-draft` is not an approved source, a factual certification
  *   or legal approval. The tests freeze the exact draft row-ID set; it is
  *   never a blanket exemption.
- * - Factual gaps stay visible localized pending slots (data-pending-slot).
- *   Exactly four exist, all on /privacy; the retired S1a ownership-slot
- *   identifiers must not return. A slot must not be removed to
- *   declare completion; S8 rejects any page that still renders one.
- * - Banned content (providers/regions/backup/RPO/operator access, tax,
- *   compliance/PDPA, Discord, consent-gated analytics, uptime/SLA,
- *   refund/uptime/recovery guarantees, software-licence premise) must not
- *   appear anywhere; forbidden-pattern tests enforce this.
+ * - S8 (#60) fills the former /privacy factual slots with founder-verified
+ *   copy (8 Dec 2026). PENDING_SLOT_IDS must stay empty; retired S1a
+ *   ownership-slot identifiers must not return.
+ * - Still banned in rendered copy: tax/GST, PDPA/GDPR/compliance/
+ *   certification/DPO, Discord, consent-gated analytics claims, uptime/SLA,
+ *   refund/uptime/recovery guarantees, software-licence premise. Verified
+ *   vendor names (Mailgun, Stripe, Google Tag Manager / Google Analytics)
+ *   and recovery-copy wording are allowed once founder-verified.
  * - No effective date is invented anywhere; the page-level draft notice is
- *   release metadata, not a cure for inaccurate copy.
+ *   release metadata until S8 removes it. This copy pass keeps the notice.
  */
 
 /** Page paths, in navigation order. Exactly these four; no other public page. */
@@ -86,16 +86,11 @@ export const STRATEGIST_DRAFT = "strategist-draft" as const;
 export type Provenance = SourceId | typeof STRATEGIST_DRAFT;
 
 /**
- * Localized factual pending-slot identifiers (greppable tripwires). The
- * four remaining slots are all on /privacy; the retired S1a ownership-slot
- * identifiers must not return. S8 asserts their absence live.
+ * Localized factual pending-slot identifiers (greppable tripwires).
+ * Empty after S8 slot fill (founder facts, 8 Dec 2026). Retired S1a
+ * ownership-slot identifiers must not return.
  */
-export const PENDING_SLOT_IDS = [
-  "pending-fr07-service-inventory",
-  "pending-s2-analytics-copy",
-  "pending-fr07-retention-details",
-  "pending-fr07-processor-facts",
-] as const;
+export const PENDING_SLOT_IDS = [] as const;
 
 export type PendingSlotId = (typeof PENDING_SLOT_IDS)[number];
 
@@ -112,13 +107,14 @@ export type ProvenanceString = {
 
 /**
  * Inline-link segment model. Claim sentences render from explicit typed
- * segments — no raw HTML strings, no markdown parser, no absolute URLs.
- * Link targets are typed to PublicPagePath, so an untyped or external
- * target cannot be expressed.
+ * segments — no raw HTML strings, no markdown parser. Internal targets are
+ * PublicPagePath; external https URLs are explicit `ext` segments (vendor
+ * privacy policies).
  */
 export type ClaimSegment =
   | { kind: "text"; text: string }
-  | { kind: "link"; text: string; target: PublicPagePath };
+  | { kind: "link"; text: string; target: PublicPagePath }
+  | { kind: "ext"; text: string; href: string };
 
 /** A rendered claim row: deck row ID + provenance + ordered segments. */
 export type Claim = {
@@ -152,6 +148,12 @@ const a = (label: string, target: PublicPagePath): ClaimSegment => ({
   text: label,
   target,
 });
+const ext = (label: string, href: string): ClaimSegment => {
+  if (!/^https:\/\//.test(href)) {
+    throw new Error(`external claim link must be https: ${href}`);
+  }
+  return { kind: "ext", text: label, href };
+};
 
 export type PendingSlot = {
   id: PendingSlotId;
@@ -448,13 +450,27 @@ export const PRIVACY_PAGE: PublicPage = {
           D,
           "Please enter only information you are entitled to provide and avoid unnecessary identifying or sensitive details.",
         ),
-      ],
-      pendingSlots: [
-        {
-          id: "pending-fr07-service-inventory",
-          label: "Service-data details awaiting verification",
-          note: "Before publication, this section must also identify the verified account, billing, cookie, session and operational-log data, their purposes and their retention periods.",
-        },
+        // Founder-verified inventory (8 Dec 2026, #60).
+        text(
+          "PV-40",
+          D,
+          "Account information is kept for up to 14 days after you deactivate your account or ask us to delete it.",
+        ),
+        text(
+          "PV-41",
+          D,
+          "Billing records are kept for up to 7 years for accounting and statutory record-keeping.",
+        ),
+        text(
+          "PV-42",
+          D,
+          "Cookies and sessions that Toddlebook sets are for signing in and keeping you signed in. They last up to 7 days.",
+        ),
+        text(
+          "PV-43",
+          D,
+          "Operational logs are kept for up to 1 month.",
+        ),
       ],
     },
     {
@@ -472,14 +488,32 @@ export const PRIVACY_PAGE: PublicPage = {
         source: D,
         text: "Analytics",
       },
-      // PV-22 is deleted by the Strategist copy correction. Do not replace
-      // it with implementation-status wording; the slot below stays.
-      pendingSlots: [
-        {
-          id: "pending-s2-analytics-copy",
-          label: "Analytics details awaiting verification",
-          note: "Before publication, this section must describe the verified analytics provider, information processed, consent controls and withdrawal steps.",
-        },
+      claims: [
+        text(
+          "PV-44",
+          D,
+          "On cloud Toddlebook pages where analytics is enabled, we use Google Tag Manager with Google Analytics to understand site use, such as pages viewed.",
+        ),
+        text(
+          "PV-45",
+          D,
+          "Those analytics scripts run in the browser on the pages where they load and may observe content on those pages. We do not load them on sign-in and related auth pages. We cannot confirm how Google uses information beyond what we configure.",
+        ),
+        linked(
+          "PV-46",
+          D,
+          t("Google's privacy policy is published at "),
+          ext(
+            "policies.google.com/privacy",
+            "https://policies.google.com/privacy",
+          ),
+          t("."),
+        ),
+        text(
+          "PV-47",
+          D,
+          "Cookies that Toddlebook itself sets are for login only. Analytics tools may use their own cookies or similar technologies as described in their policies.",
+        ),
       ],
     },
     {
@@ -488,19 +522,25 @@ export const PRIVACY_PAGE: PublicPage = {
         source: D,
         text: "Cancellation, access and retention",
       },
-      // PV-25 is deleted with no replacement (the retention slot below
-      // stays). PV-26 and PV-27 go until #64 and #65 are implemented and
-      // verified. PV-28 is deleted with no replacement as well.
+      // PV-26 and PV-27 stay out until #64 and #65 are implemented.
       claims: [
         { id: "PV-23", source: P5, segments: CANCEL_CLAIM_SEGMENTS },
         { id: "PV-24", source: P5, segments: GRACE_CLAIM_SEGMENTS },
-      ],
-      pendingSlots: [
-        {
-          id: "pending-fr07-retention-details",
-          label: "Additional retention details awaiting verification",
-          note: "Before publication, this section must state the verified lifecycle of recovery copies, operational records and any minimal withdrawal-suppression record, including any information retained after account deletion and why.",
-        },
+        text(
+          "PV-48",
+          D,
+          "Weekly recovery copies are taken for the service. Only the last two copies are kept.",
+        ),
+        text(
+          "PV-49",
+          D,
+          "If you deactivate your account or request deletion, account information is removed within the account retention period above. Care records follow the locked-account retention rules when access has ended through non-payment or cancellation.",
+        ),
+        text(
+          "PV-50",
+          D,
+          "After the two-calendar-month locked-account retention period, operators delete eligible account data. There is no automated schedule promise beyond that process.",
+        ),
       ],
     },
     {
@@ -509,12 +549,49 @@ export const PRIVACY_PAGE: PublicPage = {
         source: D,
         text: "Providers, locations and operational access",
       },
-      pendingSlots: [
-        {
-          id: "pending-fr07-processor-facts",
-          label: "Provider and service-operation facts awaiting verification",
-          note: "Before publication, this section must name the verified service providers, explain what each processes and why, and disclose the relevant processing locations, recovery arrangements and operational access.",
-        },
+      claims: [
+        linked(
+          "PV-51",
+          D,
+          t("Email delivery uses Mailgun. See "),
+          ext(
+            "Mailgun's privacy policy",
+            "https://www.mailgun.com/legal/privacy-policy/",
+          ),
+          t("."),
+        ),
+        linked(
+          "PV-52",
+          D,
+          t("Payments use Stripe. See "),
+          ext("Stripe's privacy policy", "https://stripe.com/privacy"),
+          t("."),
+        ),
+        linked(
+          "PV-53",
+          D,
+          t("Analytics uses Google Tag Manager and Google Analytics. See "),
+          ext(
+            "Google's privacy policy",
+            "https://policies.google.com/privacy",
+          ),
+          t("."),
+        ),
+        text(
+          "PV-54",
+          D,
+          "Service hosting and the database are in Singapore.",
+        ),
+        text(
+          "PV-55",
+          D,
+          "Production access is limited to the Toddlebook super-admin operator (currently one person) for running and supporting the service.",
+        ),
+        text(
+          "PV-56",
+          D,
+          "Recovery copies are taken weekly; only the last two copies are kept.",
+        ),
       ],
     },
     {

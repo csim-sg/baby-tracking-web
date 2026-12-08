@@ -476,6 +476,23 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "PV-33",
   "PV-34",
   "PV-35",
+  "PV-40",
+  "PV-41",
+  "PV-42",
+  "PV-43",
+  "PV-44",
+  "PV-45",
+  "PV-46",
+  "PV-47",
+  "PV-48",
+  "PV-49",
+  "PV-50",
+  "PV-51",
+  "PV-52",
+  "PV-53",
+  "PV-54",
+  "PV-55",
+  "PV-56",
   "PV-DESC",
   "PV-H1",
   "PV-META",
@@ -572,14 +589,14 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
 
   it("every row carries a valid status and matching source class", () => {
     const rows = collectClaimSourceMap();
-    // 139 at the S1b head, minus 20 rows deleted by comment 7415326499 and
-    // 2 more (PV-28, TE-17) by comment 7415926380.
-    expect(rows.length).toBe(117);
+    // S1b head 117, then S8 slot fill: drop 8 pending slot rows, add 17
+    // founder-verified draft claims (PV-40…PV-56).
+    expect(rows.length).toBe(126);
     const byStatus = rows.reduce<Record<string, number>>((counts, row) => {
       counts[row.status] = (counts[row.status] ?? 0) + 1;
       return counts;
     }, {});
-    expect(byStatus).toEqual({ approved: 16, draft: 93, pending: 8 });
+    expect(byStatus).toEqual({ approved: 16, draft: 110 });
     // No row cites C (FR-08 + FR-11) or M (FR-12 + FR-14) any more.
     expect(
       rows.filter((row) => /FR-08 \+ FR-11|FR-12 \+ FR-14/.test(row.source)),
@@ -725,26 +742,57 @@ describe("AC-S1b-7: inline links are typed, internal and contained", () => {
             expect(html).toContain(`href="${segment.target}"`);
             expect(html).toContain(`>${segment.text}</a>`);
           }
+          if (segment.kind === "ext") {
+            expect(segment.href).toMatch(/^https:\/\//);
+            expect(html).toContain(`href="${segment.href}"`);
+            expect(html).toContain('rel="noopener noreferrer"');
+            // Apostrophes may be entity-escaped in the rendered HTML.
+            expect(html).toContain(segment.text.replaceAll("'", "&#x27;"));
+          }
         }
       }
     }
   });
 
-  it("no absolute URL renders anywhere (internal links only)", () => {
+  it("absolute URLs appear only as explicit https vendor privacy links", () => {
     for (const path of PUBLIC_PAGE_PATHS) {
       const html = renderPage(path);
-      expect(html).not.toMatch(/href="https?:/);
       expect(html).not.toMatch(/href="\/\//);
+      expect(html).not.toMatch(/href="http:/);
+      const httpsHrefs = [...html.matchAll(/href="(https:[^"]+)"/g)].map(
+        (match) => match[1],
+      );
+      for (const href of httpsHrefs) {
+        expect(href).toMatch(/^https:\/\//);
+      }
+      if (path !== "/privacy") {
+        expect(httpsHrefs).toEqual([]);
+      }
     }
+    const privacyHttps = [
+      ...renderPage("/privacy").matchAll(/href="(https:[^"]+)"/g),
+    ].map((match) => match[1]);
+    expect(privacyHttps.sort()).toEqual(
+      [
+        "https://policies.google.com/privacy",
+        "https://policies.google.com/privacy",
+        "https://stripe.com/privacy",
+        "https://www.mailgun.com/legal/privacy-policy/",
+      ].sort(),
+    );
   });
 
-  it("the content module uses the segment model only (no raw HTML/markdown/URLs)", () => {
+  it("the content module uses the segment model only (no raw HTML/markdown)", () => {
     const source = readFileSync(join(ROUTE_DIR, "-public-content.ts"), "utf8");
-    expect(source).not.toMatch(/https?:\/\//);
     expect(source).not.toContain("<a ");
     expect(source).not.toContain("href=");
     expect(source).not.toMatch(/\]\(https?:/);
     expect(source).not.toContain("dangerouslySetInnerHTML");
+    // Absolute URLs are allowed only inside ext(...) vendor privacy links.
+    for (const match of source.matchAll(/https?:\/\/[^\s"']+/g)) {
+      expect(source).toContain(`ext(`);
+      expect(match[0]).toMatch(/^https:\/\//);
+    }
   });
 
   it("the deck's inline links exist on the right pages", () => {
@@ -759,15 +807,15 @@ describe("AC-S1b-7: inline links are typed, internal and contained", () => {
     expect(renderPage("/privacy")).toContain('href="/support"'); // PV-33
   });
 
-  it("Stripe appears only on /pricing (FR-04 containment)", () => {
+  it("Stripe appears on /pricing and /privacy processor disclosure only", () => {
     expect(/stripe/i.test(renderPage("/pricing"))).toBe(true);
-    for (const path of ["/privacy", "/terms", "/support"] as const) {
+    expect(/stripe/i.test(renderPage("/privacy"))).toBe(true);
+    for (const path of ["/terms", "/support"] as const) {
       expect(
         /stripe/i.test(renderPage(path)),
         `Stripe leaked onto ${path}`,
       ).toBe(false);
-      // Scan the page's rendered copy (not provenance citations): no
-      // /privacy|/terms|/support row or editorial string may name Stripe.
+      // Scan the page's rendered copy (not provenance citations).
       const page = PUBLIC_PAGES[path];
       const texts = [
         page.metaTitle.text,
@@ -811,11 +859,8 @@ describe("AC-S1b-7: inline links are typed, internal and contained", () => {
 
 describe("AC-S1b-6: banned-claim scan", () => {
   const FORBIDDEN: [RegExp, string][] = [
-    [/googletagmanager/i, "GTM/analytics runtime"],
-    [/mailgun/i, "email provider"],
-    [/google/i, "analytics vendor"],
-    [/postmark/i, "email provider"],
-    [/amazon/i, "email provider"],
+    [/postmark/i, "unverified email provider"],
+    [/amazon/i, "unverified email provider"],
     [/discord/i, "support channel not to publish (FR-06)"],
     [/\bPDPA\b/i, "compliance claim"],
     [/\bGDPR\b/i, "compliance claim"],
@@ -824,9 +869,7 @@ describe("AC-S1b-6: banned-claim scan", () => {
     [/\bDPO\b/, "compliance role claim"],
     [/\btax(?:es|ation)?\b/i, "tax statement"],
     [/\bGST\b|\bVAT\b/i, "tax statement"],
-    [/\bbackup\b/i, "backup claim"],
     [/\bRPO\b/, "recovery-point claim"],
-    [/\bregion/i, "processing-location claim"],
     [/consent[- ]gated/i, "analytics consent-gate claim"],
     [/licen[cs]e/i, "software-licence premise (TE-03 correction)"],
     [/\bSLA\b/, "SLA claim"],
@@ -883,17 +926,18 @@ describe("AC-S1b-6: banned-claim scan", () => {
     }
   });
 
-  it("no marketing-data or analytics choice claim remains (PV-10 is the only one)", () => {
-    // PV-09 and PV-11–PV-22 are deleted, so no separate-choice, opt-in,
-    // withdrawal, processing or vendor-handling claim may render on
-    // /privacy. PV-10 is the single retained marketing-data sentence.
+  it("product-suggestions claim stays limited to PV-10", () => {
     expect(
       pageClaims("/privacy")
         .map(claimText)
-        .filter((sentence) =>
-          /marketing|analytics|suggestion|opt-in|vendor/i.test(sentence),
-        ),
+        .filter((sentence) => /suggestion/i.test(sentence)),
     ).toEqual(["Product suggestions are not currently enabled."]);
+  });
+
+  it("analytics copy does not claim consent-gating", () => {
+    for (const sentence of pageClaims("/privacy").map(claimText)) {
+      expect(sentence).not.toMatch(/consent[- ]gated/i);
+    }
   });
 });
 
@@ -901,70 +945,17 @@ describe("AC-S1b-6: banned-claim scan", () => {
 /* AC-S1b-4: exactly four factual slots, all on /privacy               */
 /* ------------------------------------------------------------------ */
 
-describe("AC-S1b-4: localized factual pending slots", () => {
-  const EXPECTED_SLOT_ORDER: Record<PublicPagePath, string[]> = {
-    "/pricing": [],
-    "/privacy": [
-      "pending-fr07-service-inventory",
-      "pending-s2-analytics-copy",
-      "pending-fr07-retention-details",
-      "pending-fr07-processor-facts",
-    ],
-    "/terms": [],
-    "/support": [],
-  };
-
-  it("PENDING_SLOT_IDS is exactly the four localized factual slots", () => {
-    expect([...PENDING_SLOT_IDS]).toEqual([
-      "pending-fr07-service-inventory",
-      "pending-s2-analytics-copy",
-      "pending-fr07-retention-details",
-      "pending-fr07-processor-facts",
-    ]);
+describe("AC-S1b-4 / S8: no localized factual pending slots", () => {
+  it("PENDING_SLOT_IDS is empty after founder slot fill", () => {
+    expect([...PENDING_SLOT_IDS]).toEqual([]);
   });
 
   for (const path of PUBLIC_PAGE_PATHS) {
-    it(`${path} carries exactly its slots in deck order`, () => {
+    it(`${path} renders no data-pending-slot tripwires`, () => {
       const html = renderPage(path);
-      const found = [...html.matchAll(/data-pending-slot="([^"]+)"/g)].map(
-        (m) => m[1],
-      );
-      expect(found).toEqual(EXPECTED_SLOT_ORDER[path]);
+      expect(html).not.toContain("data-pending-slot");
     });
   }
-
-  it("each slot keeps the deck's exact label and note", () => {
-    const privacy = PUBLIC_PAGES["/privacy"];
-    const slots = privacy.sections.flatMap(
-      (section) => section.pendingSlots ?? [],
-    );
-    expect(slots.map((slot) => slot.id)).toEqual([
-      "pending-fr07-service-inventory",
-      "pending-s2-analytics-copy",
-      "pending-fr07-retention-details",
-      "pending-fr07-processor-facts",
-    ]);
-    expect(slots[0]!.label).toBe("Service-data details awaiting verification");
-    expect(slots[0]!.note).toBe(
-      "Before publication, this section must also identify the verified account, billing, cookie, session and operational-log data, their purposes and their retention periods.",
-    );
-    expect(slots[1]!.label).toBe("Analytics details awaiting verification");
-    expect(slots[1]!.note).toBe(
-      "Before publication, this section must describe the verified analytics provider, information processed, consent controls and withdrawal steps.",
-    );
-    expect(slots[2]!.label).toBe(
-      "Additional retention details awaiting verification",
-    );
-    expect(slots[2]!.note).toBe(
-      "Before publication, this section must state the verified lifecycle of recovery copies, operational records and any minimal withdrawal-suppression record, including any information retained after account deletion and why.",
-    );
-    expect(slots[3]!.label).toBe(
-      "Provider and service-operation facts awaiting verification",
-    );
-    expect(slots[3]!.note).toBe(
-      "Before publication, this section must name the verified service providers, explain what each processes and why, and disclose the relevant processing locations, recovery arrangements and operational access.",
-    );
-  });
 
   it("no retired pending-40 ownership slot remains anywhere in the module", () => {
     const source = readFileSync(join(ROUTE_DIR, "-public-content.ts"), "utf8");
@@ -975,41 +966,29 @@ describe("AC-S1b-4: localized factual pending slots", () => {
     }
   });
 
-  it("the 'Providers, locations and operational access' section stays slot-only", () => {
-    const section = PUBLIC_PAGES["/privacy"].sections.find(
-      (candidate) => candidate.heading.id === "PV-S6",
-    );
-    expect(section?.claims ?? []).toEqual([]);
-    expect(section?.pendingSlots?.map((slot) => slot.id)).toEqual([
-      "pending-fr07-processor-facts",
-    ]);
-  });
-
-  it("the 'Analytics' section stays slot-only", () => {
-    // PV-22 is deleted; the slot is the section's only content.
-    const section = PUBLIC_PAGES["/privacy"].sections.find(
+  it("analytics and providers sections carry founder-verified claims", () => {
+    const analytics = PUBLIC_PAGES["/privacy"].sections.find(
       (candidate) => candidate.heading.id === "PV-S4",
     );
-    expect(section?.claims ?? []).toEqual([]);
-    expect(section?.pendingSlots?.map((slot) => slot.id)).toEqual([
-      "pending-s2-analytics-copy",
+    expect(analytics?.pendingSlots ?? []).toEqual([]);
+    expect((analytics?.claims ?? []).map((claim) => claim.id)).toEqual([
+      "PV-44",
+      "PV-45",
+      "PV-46",
+      "PV-47",
     ]);
-  });
-
-  it("slot notes stay factual (no provider/region/backup values)", () => {
-    const privacy = PUBLIC_PAGES["/privacy"];
-    const notes = privacy.sections.flatMap(
-      (section) => (section.pendingSlots ?? []).map((slot) => slot.note),
+    const providers = PUBLIC_PAGES["/privacy"].sections.find(
+      (candidate) => candidate.heading.id === "PV-S6",
     );
-    expect(notes.length).toBe(4);
-    for (const note of notes) {
-      expect(
-        /mailgun|google|postmark|amazon|stripe|discord/i.test(note),
-      ).toBe(false);
-      expect(/\bbackup\b|\bRPO\b|\bregion|\btax\b|\bSLA\b|uptime/i.test(note)).toBe(
-        false,
-      );
-    }
+    expect(providers?.pendingSlots ?? []).toEqual([]);
+    expect((providers?.claims ?? []).map((claim) => claim.id)).toEqual([
+      "PV-51",
+      "PV-52",
+      "PV-53",
+      "PV-54",
+      "PV-55",
+      "PV-56",
+    ]);
   });
 });
 

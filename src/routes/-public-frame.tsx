@@ -64,19 +64,35 @@ function SegmentText({ text }: { text: string }) {
 function ClaimParagraph({ claim }: { claim: Claim }) {
   return (
     <p className="text-[15px] leading-relaxed text-stone-700">
-      {claim.segments.map((segment: ClaimSegment, index: number) =>
-        segment.kind === "link" ? (
-          <a
-            key={`${claim.id}:${index}`}
-            href={segment.target}
-            className="text-control-green underline underline-offset-2 hover:no-underline"
-          >
-            {segment.text}
-          </a>
-        ) : (
+      {claim.segments.map((segment: ClaimSegment, index: number) => {
+        if (segment.kind === "link") {
+          return (
+            <a
+              key={`${claim.id}:${index}`}
+              href={segment.target}
+              className="text-control-green underline underline-offset-2 hover:no-underline"
+            >
+              {segment.text}
+            </a>
+          );
+        }
+        if (segment.kind === "ext") {
+          return (
+            <a
+              key={`${claim.id}:${index}`}
+              href={segment.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-control-green underline underline-offset-2 hover:no-underline"
+            >
+              {segment.text}
+            </a>
+          );
+        }
+        return (
           <SegmentText key={`${claim.id}:${index}`} text={segment.text} />
-        ),
-      )}
+        );
+      })}
     </p>
   );
 }

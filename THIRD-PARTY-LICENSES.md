@@ -19,7 +19,7 @@ image a release is actually built from.
 | Item | Value |
 | --- | --- |
 | Commit | `01ef074d0d2eccd01b1ebebfcf41f6b982a9a445` (`task/41-selfhost-release-readiness`) |
-| Dockerfile | The two-stage Dockerfile at that commit: `node:22-alpine` build stage, `node:22-alpine` runtime stage that copies `/app/.output` only |
+| Dockerfile | The two-stage Dockerfile at that commit: `node:22-alpine` build stage, `node:22-alpine` runtime stage that copied `/app/.output` only. After #37 the runtime stage also copies `/app/licenses` (populated from `LICENSE` / `NOTICE` / `THIRD-PARTY-LICENSES.md` when present). Re-verify the image at the release commit. |
 | Built | 2026-12-04 with Docker 29.10.1 on linux/amd64. Local inspection build only; the image was never pushed or published |
 | Base image | `node:22-alpine` resolved by BuildKit to `node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a` |
 | Base contents | Alpine 3.24.4, Node.js v22.23.5, npm 10.9.9, corepack 0.36.0, yarn 1.22.22 |
@@ -301,7 +301,7 @@ claim of distribution compliance. Summary:
 
 | Flag | Subject | Disposition |
 | --- | --- | --- |
-| R1 | notices absent from the image | open release gate (packaging, #37) |
+| R1 | notices absent from the image | packaging path present (#37); verify notices inside the release image before publication |
 | R2 | Apache-2.0 `drizzle-orm` | no MIT incompatibility identified; notice text stays required under R1 |
 | R3 | BSD-3-Clause `scmp` | no incompatibility identified; notice text stays required under R1 |
 | R4 | base image layer | open release gate |
@@ -326,13 +326,15 @@ claim of distribution compliance. Summary:
 
 Flags:
 
-- **R1 — notices do not travel with the image. Open release gate.** The texts
-  in section 6 exist only in this repository file. The Dockerfile copies
-  `.output` only, so anyone who receives just the image receives none of the
-  copyright and permission notices the MIT, ISC and BSD-3-Clause texts
-  require. Disposition: unresolved release and packaging gate. #37 must
-  package the applicable notices with the image and verify them in the
-  resulting image; this is a packaging task and needs no external reviewer.
+- **R1 — notices must travel with the image. Packaging path present; image
+  verification still required before publication.** At the inspected commit
+  the texts in section 6 existed only in this repository file and the
+  Dockerfile copied `.output` only. #37 added a build-stage copy of
+  `LICENSE` / `NOTICE` / `THIRD-PARTY-LICENSES.md` into `/app/licenses` when
+  those files are present, and the runtime stage copies that directory.
+  `LICENSE` and `NOTICE` are now present in the repository (OD-08). This
+  does not by itself prove a published image contains the notices: verify
+  `/app/licenses` inside the image built from the release commit.
 - **R2 — Apache-2.0 code is bundled into the server chunks. No MIT
   incompatibility identified.** `drizzle-orm` is the only Apache-2.0
   component in the application layer. Disposition: the Apache-2.0 license
@@ -340,8 +342,9 @@ Flags:
   under R1. Redistribution under Apache-2.0 includes giving recipients a
   copy of the license, and upstream has no `NOTICE` file at tag `0.45.4`, so
   there is no upstream NOTICE text to reproduce. The project's selected MIT
-  licence remains a separate licence for the project's own work; it is not
-  yet added as a `LICENSE` file (see section 5).
+  licence remains a separate licence for the project's own work; it is now
+  recorded in `LICENSE` (Antpolis Pte Ltd, 2026) and does not relicense
+  this Apache-2.0 component.
 - **R3 — `scmp` is BSD-3-Clause and absent from `package-lock.json`. No
   incompatibility identified.** Disposition: its copyright notice,
   conditions, disclaimer and non-endorsement restriction are transcribed in
@@ -379,22 +382,30 @@ own fork and name guidance is in `CONTRIBUTING.md`.
 
 ## 5. Open items
 
-- R1 and R4 in section 4 are open release gates. R2, R3 and R5 have no MIT
-  incompatibility identified, and their notice texts stay required for image
-  packaging under R1. R6 is closed for the inspected build and must be
-  rechecked if the release build inputs change.
+- R1 packaging path is present (#37 Dockerfile `/app/licenses` copy). Project
+  `LICENSE` and application-layer `NOTICE` (R2/R3/R5) now exist in the
+  repository. Remaining R1 work before publication: verify those files are
+  present inside the image built from the release commit. R4 remains an open
+  release gate. R2, R3 and R5 have no MIT incompatibility identified, and
+  their notice texts stay required for image packaging under R1. R6 is closed
+  for the inspected build and must be rechecked if the release build inputs
+  change.
 - R4 is unresolved: source and offer handling for the GPL binaries and
   verification of the GCC runtime exception are not done, and the Alpine
-  package texts are not included.
-- The project's own MIT `LICENSE` and copyright holder are not established by
-  this work and are not added here.
+  package texts are not included. Do not treat digest pinning alone as
+  satisfaction of R4.
+- The project's own MIT `LICENSE` (copyright holder Antpolis Pte Ltd, year
+  2026) and aggregated `NOTICE` are now present. They cover only the project's
+  own work plus the recorded third-party attributions; they do not claim
+  third-party components are MIT and do not claim distribution compliance.
 - This inventory must be re-run for the release commit and the pinned base
   digest; the scripts used for this run are not committed.
 - Build hygiene (not changed here): a documentation-only edit changed the
   shipped stylesheet (see Limitations). Restricting Tailwind's sources to
   application code would remove that coupling.
 - No merge, release or publication is authorized by this inventory or by the
-  disposition in section 4.
+  disposition in section 4. Cloud gates #40 and #42 remain separate from
+  self-host release readiness.
 
 ## 6. Full notice texts
 

@@ -1,0 +1,95 @@
+Toddlebook / baby-tracking-web
+Copyright (c) 2026 Antpolis Pte Ltd
+
+This NOTICE aggregates third-party attributions that the application-layer
+inventory requires for redistribution of the self-host container image.
+The project's own work is licensed under the MIT License in LICENSE. That
+licence covers only the project's own work and does not relicense third-party
+components.
+
+This file is assembled from THIRD-PARTY-LICENSES.md (tech-lead disposition
+R2 / R3 / R5). It is an engineering notice file, not legal advice and not a
+claim that any distribution is compliant. The inventory in
+THIRD-PARTY-LICENSES.md must be re-run for the release commit and the pinned
+base-image digest before any published release. Full license texts for the
+application layer, including MIT/ISC package notices beyond the items below,
+are in THIRD-PARTY-LICENSES.md section 6 and are also copied into the image
+under /app/licenses when present.
+
+---------------------------------------------------------------------------
+Apache-2.0 — drizzle-orm@0.45.4 (R2)
+---------------------------------------------------------------------------
+
+This product includes software developed for drizzle-orm
+(https://github.com/drizzle-team/drizzle-orm), version 0.45.4.
+
+License: Apache License, Version 2.0
+Full license text: THIRD-PARTY-LICENSES.md section 6.16
+Upstream at tag 0.45.4 has no NOTICE file; there is therefore no upstream
+NOTICE text to reproduce under Apache-2.0 §4(d). Recipients receive a copy
+of the Apache License 2.0 with this distribution via
+THIRD-PARTY-LICENSES.md (§4(a)).
+
+---------------------------------------------------------------------------
+BSD-3-Clause — scmp secure-compare routine (R3)
+---------------------------------------------------------------------------
+
+Carried inside the Stripe SDK as a secure-compare routine
+(https://github.com/freewil/scmp). Text from the scmp LICENSE at commit
+b19932eef799f6fccfd1401d14d4ea1533b2c8e9 (Stripe does not state which
+scmp release it adapted):
+
+Copyright (c) 2014, Sean Lavine
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the scmp project nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---------------------------------------------------------------------------
+ISC — lucide-react@0.468.0 / Feather icon portions (R5)
+---------------------------------------------------------------------------
+
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---------------------------------------------------------------------------
+Base image layer (R4 — unresolved)
+---------------------------------------------------------------------------
+
+The runtime image is built FROM node:22-alpine. Alpine GPL-licensed
+binaries and related base-layer obligations (source / written offer /
+offer information, and GCC runtime-exception verification) are recorded
+as open release gate R4 in THIRD-PARTY-LICENSES.md section 4. This NOTICE
+does not claim those obligations are satisfied.

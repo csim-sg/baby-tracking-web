@@ -20,15 +20,20 @@ function collect(directory: string): string[] {
   return files;
 }
 
-// Digital surfaces: everything under src/routes except the free sheet (`/`),
-// the document root and the catch-all.
+// Digital surfaces for #32: authenticated `/app/*` plus the auth lifecycle
+// pages. Public marketing pages (SPEC-003: pricing/privacy/terms/support and
+// the shared `-public-*` helpers) are not part of this convention — they may
+// reuse the free-sheet `control-green` token. The catch-all, document root
+// and free sheet stay excluded.
 const DIGITAL_FILES = collect(join("src", "routes")).filter(
   (path) =>
-    ![
-      join("src", "routes", "index.tsx"),
-      join("src", "routes", "__root.tsx"),
-      join("src", "routes", "$.tsx"),
-    ].includes(path),
+    path.startsWith(join("src", "routes", "app")) ||
+    path.startsWith(join("src", "routes", "sign-in")) ||
+    path.startsWith(join("src", "routes", "sign-up")) ||
+    path.startsWith(join("src", "routes", "forgot-password")) ||
+    path.startsWith(join("src", "routes", "reset-password")) ||
+    path.startsWith(join("src", "routes", "verify-email")) ||
+    path === join("src", "routes", "-auth-ui.tsx"),
 );
 
 describe("digital UI conventions (issue #32)", () => {

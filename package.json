@@ -16,7 +16,8 @@
     "reset-password": "node --experimental-strip-types scripts/reset-password.mjs",
     "purge-locked-accounts": "node --experimental-strip-types scripts/purge-locked-accounts.mjs",
     "parity:capture": "node scripts/parity/capture.mjs",
-    "parity:verify": "node scripts/parity/verify.mjs"
+    "parity:verify": "node scripts/parity/verify.mjs",
+    "acceptance": "node scripts/acceptance/run.mjs"
   },
   "dependencies": {
     "@better-auth/core": "1.7.28",

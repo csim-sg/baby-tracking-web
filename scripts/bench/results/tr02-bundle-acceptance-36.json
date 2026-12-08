@@ -1,0 +1,74 @@
+{
+  "benchmark": "TR-02 bundle/print evidence (issue #67, early slice of #35)",
+  "requirement": "SPEC TR-02: /app initial SSR HTML ≤ 200 KB gzipped excluding fonts; sheet configuration constants not shipped twice; 300-entry print ≤ 2 s and no clipping",
+  "recordedAt": "2026-12-08T10:14:10.291Z",
+  "commit": "6f58803c732ceedd54161d20e93b6912e06eda9f",
+  "toolchain": {
+    "node": "v24.22.3",
+    "platform": "linux-x64",
+    "npm": "11.6.2"
+  },
+  "appSsrHtml": {
+    "bytes": 6064,
+    "gzipBytes": 2126,
+    "budgetBytes": 204800,
+    "pass": true,
+    "note": "the SSR document only; fonts are separate assets and are excluded by construction"
+  },
+  "rootSsrHtmlForContext": {
+    "gzipBytes": 6487,
+    "budgetApplies": false
+  },
+  "fontAssetsReferenced": [],
+  "fontAssetNote": "fonts load as separate woff2/css assets; none are embedded (base64) in the measured HTML document",
+  "sheetConstantsDuplication": {
+    "clientChunksScanned": 28,
+    "markers": [
+      {
+        "marker": "SHEET_LANGUAGES (Bahasa Melayu)",
+        "needle": "Bahasa Melayu",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "SHEET_LANGUAGES (தமிழ்)",
+        "needle": "தமிழ்",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "SHEET_LANGUAGES (한국어)",
+        "needle": "한국어",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      },
+      {
+        "marker": "DEFAULT_ITEM_ICONS (breastfeeding:)",
+        "needle": "breastfeeding:",
+        "chunks": [
+          "sheet-config-BSoHK4Jt.js"
+        ],
+        "count": 1
+      }
+    ],
+    "pass": true,
+    "note": "each shared sheet-config marker must appear in exactly one built client chunk (the print route's print-local icon map uses different strings and is FR-04-sanctioned)"
+  },
+  "printLeg": {
+    "harness": "scripts/e2e/log-print.mjs",
+    "renderBudgetMs": 2000,
+    "evidence": "committed record of the harness run for the measured commit: scripts/bench/results/tr02-print-leg.json (same source tree as this file's `commit`); harness gates originally accepted for issue #27: https://github.com/csim-sg/baby-tracking-web/issues/27#issuecomment-7246665723",
+    "coveredHere": false
+  },
+  "budgets": {
+    "ssrGzipPass": true,
+    "constantsShippedOncePass": true,
+    "pass": true
+  }
+}

@@ -600,11 +600,11 @@ async function runIdentity() {
     (listText.match(/Kid \d\d/g) ?? []).length >= 10,
     listText.slice(0, 200),
   );
-  // 11th rejected with LIMIT message
+  // 11th rejected with LIMIT message (the error surface is a div[role=alert]).
   await page.fill("#new-nickname", "Kid 11");
   await page.click("text=Add profile");
-  await page.waitForSelector("p[role=alert]", { timeout: 15000 });
-  const limitError = (await page.textContent("p[role=alert]")) ?? "";
+  await page.waitForSelector("[role=alert]", { timeout: 15000 });
+  const limitError = (await page.textContent("[role=alert]")) ?? "";
   check(
     "the 11th profile is rejected with the limit error",
     limitError.includes("up to 10"),
@@ -631,14 +631,14 @@ async function runIdentity() {
   await page.click("li >> nth=0 >> text=Delete profile");
   try {
     await page.waitForFunction(
-      () => /Type the nickname/i.test(document.querySelector("p[role=alert]")?.textContent ?? ""),
+      () => /Type the nickname/i.test(document.querySelector("[role=alert]")?.textContent ?? ""),
       undefined,
       { timeout: 20000 },
     );
   } catch {
     throw new Error("confirmation-rejection did not appear");
   }
-  const confirmError = (await page.textContent("p[role=alert]")) ?? "";
+  const confirmError = (await page.textContent("[role=alert]")) ?? "";
   check(
     "delete without the exact nickname confirmation is rejected",
     confirmError.includes("Type the nickname"),

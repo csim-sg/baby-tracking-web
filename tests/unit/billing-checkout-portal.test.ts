@@ -840,6 +840,29 @@ describe("billing page copy and architecture guardrails (FR-34; Founder decision
     // FR-34: no trials, annual plans, or localized currency offers.
     expect(withoutComments).not.toMatch(/\bfree trial\b/i);
     expect(withoutComments).not.toMatch(/\bannual\b/i);
+
+    // #40 AC: public disclosure pages are linked from the billing surface
+    // before live charging.
+    expect(withoutComments).toContain('href="/pricing"');
+    expect(withoutComments).toContain('href="/privacy"');
+    expect(withoutComments).toContain('href="/terms"');
+    expect(withoutComments).toContain('href="/support"');
+  });
+
+  it("app shell and settings link the same four disclosure pages (#40)", () => {
+    const shell = readFileSync(join("src", "routes", "app", "route.tsx"), "utf8");
+    const settings = readFileSync(
+      join("src", "routes", "app", "settings.tsx"),
+      "utf8",
+    );
+    for (const source of [shell, settings]) {
+      const withoutBlockComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
+      const withoutComments = withoutBlockComments.replace(/\/\/[^\n]*/g, "");
+      expect(withoutComments).toContain('href="/pricing"');
+      expect(withoutComments).toContain('href="/privacy"');
+      expect(withoutComments).toContain('href="/terms"');
+      expect(withoutComments).toContain('href="/support"');
+    }
   });
 
   it("care domain services never import checkout-portal or billing server functions (ARCH-002)", () => {

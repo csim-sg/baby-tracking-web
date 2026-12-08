@@ -547,7 +547,7 @@ describe("endpoint response shapes (D11/D12 — every outcome no-store)", () => 
     expect(body.error).toBe("not_found");
   });
 
-  it("413 over cap: honest message, the documented limit, no invented contact", async () => {
+  it("413 over cap: honest message, the documented limit, published support contact", async () => {
     const response = tooLargeResponse();
     expect(response.status).toBe(413);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -561,9 +561,8 @@ describe("endpoint response shapes (D11/D12 — every outcome no-store)", () => 
     expect(body.detail).toBe(EXPORT_TOO_LARGE_MESSAGE);
     expect(body.detail).toContain("32 MB");
     expect(body.limit_bytes).toBe(EXPORT_BYTE_LIMIT);
-    // Honest support path: no fabricated address, URL or SLA (#40 owns the
-    // real contact — the message must not invent one).
-    expect(EXPORT_TOO_LARGE_MESSAGE).not.toMatch(/@/);
+    // Published product-support contact from /support SU-01 (issue #40).
+    expect(EXPORT_TOO_LARGE_MESSAGE).toContain("support@antpolis.com");
     expect(EXPORT_TOO_LARGE_MESSAGE).not.toMatch(/https?:\/\//);
   });
 

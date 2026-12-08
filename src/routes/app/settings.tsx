@@ -238,6 +238,51 @@ function SettingsPage() {
         </section>
       )}
 
+      <section
+        aria-labelledby="settings-disclosures-heading"
+        className="flex flex-col gap-3"
+      >
+        <h2
+          id="settings-disclosures-heading"
+          className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+        >
+          Policies and support
+        </h2>
+        <p className="text-sm text-stone-600">
+          Pricing, privacy notice, terms, refunds, merchant details and support
+          contacts.
+        </p>
+        <nav
+          aria-label="Policies and support"
+          className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
+        >
+          <a
+            href="/pricing"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Pricing
+          </a>
+          <a
+            href="/privacy"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Privacy
+          </a>
+          <a
+            href="/terms"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Terms
+          </a>
+          <a
+            href="/support"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Support
+          </a>
+        </nav>
+      </section>
+
       {marketing.enabled && <MarketingConsentSection marketing={marketing} />}
 
       <section

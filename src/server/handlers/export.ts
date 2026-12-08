@@ -40,10 +40,9 @@
  * `Cache-Control: no-store` is set explicitly on EVERY outcome
  * (200/401/405/413/503) so no cache can retain any response.
  *
- * Failure bodies never contain child data (FR-38), and the 413 message is
- * honest about the support path without inventing an address (#40 owns the
- * real contact). The serializer's byte-limit test seam is never exposed
- * over HTTP.
+ * Failure bodies never contain child data (FR-38), and the 413 message uses
+ * the published product-support contact from `/support` (SU-01; issue #40).
+ * The serializer's byte-limit test seam is never exposed over HTTP.
  *
  * Observability (issue #33): each outcome that is not already visible in
  * the request line's status is one structured event — `export.created` on

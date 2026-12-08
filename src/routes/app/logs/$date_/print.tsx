@@ -60,6 +60,7 @@ import type { LogView } from "../../../../server/care/logs";
 import { getLogFn } from "../../../../server/care/logs-fns";
 
 export const Route = createFileRoute("/app/logs/$date_/print")({
+  head: () => ({ meta: [{ title: "Print day log — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     child: typeof search.child === "string" ? search.child : undefined,
   }),
@@ -220,7 +221,7 @@ function PrintMessage({
       </p>
       <a
         href="/app/logs"
-        className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
       >
         ← All logs
       </a>
@@ -237,16 +238,19 @@ function FilledPrintSheet({ log }: { log: LogView }) {
   return (
     <div className="log-print-root">
       <div className="log-print-controls flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <h1 className="w-full font-display text-xl font-extrabold text-stone-900">
+          Print preview — {log.logDate} · {log.childNickname}
+        </h1>
         <a
           href={`/app/logs/${log.logDate}?child=${encodeURIComponent(log.childId)}`}
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 items-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← Back to the editor
         </a>
         <button
           type="button"
           onClick={() => window.print()}
-          className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+          className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
         >
           Print / Save as PDF
         </button>

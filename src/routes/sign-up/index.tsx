@@ -19,6 +19,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/sign-up/")({
+  head: () => ({ meta: [{ title: "Create account — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     return: typeof search.return === "string" ? search.return : undefined,
   }),
@@ -65,7 +66,7 @@ function SignUpPage() {
         <>
           Already have an account?{" "}
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href={
               returnParam
                 ? `/sign-in?return=${encodeURIComponent(returnParam)}`
@@ -105,7 +106,7 @@ function SignUpPage() {
           autoComplete="new-password"
           required
         />
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           12–128 characters. Use something unique.
         </p>
         {message && <Notice tone="error">{message}</Notice>}
@@ -115,7 +116,7 @@ function SignUpPage() {
       {success && (
         <p className="text-sm">
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href={
               returnParam
                 ? `/sign-in?return=${encodeURIComponent(returnParam)}`

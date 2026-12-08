@@ -39,6 +39,7 @@ import {
 import { envelopeMessage, Field, Notice, SubmitButton } from "../-auth-ui";
 
 export const Route = createFileRoute("/app/settings")({
+  head: () => ({ meta: [{ title: "Account settings — Toddlebook" }] }),
   loader: async () => {
     const gate = await getAppGate();
     const deleteContext = await getAccountDeleteContextFn();
@@ -181,7 +182,7 @@ function SettingsPage() {
             autoComplete="new-password"
             required
           />
-          <p className="text-xs text-stone-500">12–128 characters.</p>
+          <p className="text-xs text-ui-ink">12–128 characters.</p>
           {message && <Notice tone="error">{message}</Notice>}
           <SubmitButton pending={pending}>Change password</SubmitButton>
         </form>
@@ -201,12 +202,12 @@ function SettingsPage() {
         <div>
           <a
             href="/app/settings/export"
-            className="inline-block rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+            className="inline-block rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
           >
             Download export (JSON)
           </a>
         </div>
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           The file is generated fresh on each download and is never cached.
         </p>
       </section>
@@ -229,7 +230,7 @@ function SettingsPage() {
           <div>
             <a
               href="/app/billing"
-              className="inline-block rounded-lg border border-control-line bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+              className="inline-block rounded-lg border border-control-line bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
             >
               Manage billing
             </a>
@@ -255,7 +256,7 @@ function SettingsPage() {
             <button
               type="submit"
               disabled={pending}
-              className="rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-60"
+              className="rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-60"
             >
               Sign out
             </button>
@@ -264,13 +265,13 @@ function SettingsPage() {
             <button
               type="submit"
               disabled={pending}
-              className="rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-60"
+              className="rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-60"
             >
               Sign out everywhere
             </button>
           </form>
         </div>
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           “Sign out everywhere” revokes every session on every device.
         </p>
       </section>
@@ -389,7 +390,7 @@ function DeleteAccountSection({ context }: { context: AccountDeleteContext }) {
           <button
             type="submit"
             disabled={pending}
-            className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+            className="rounded-lg bg-red-700 min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
           >
             {pending ? "Deleting account…" : "Delete account permanently"}
           </button>
@@ -470,7 +471,7 @@ function MarketingConsentSection({
       ) : (
         <>
           <p className="text-sm text-stone-600">{marketing.consentText}</p>
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-ui-ink">
             Consent text version {marketing.textVersion}.
             {consented
               ? " Consent granted — you can withdraw it at any time."
@@ -483,11 +484,11 @@ function MarketingConsentSection({
             <div>
               <a
                 href={`/marketing/withdraw?token=${encodeURIComponent(marketing.withdrawToken)}`}
-                className="inline-block rounded-lg border border-[--color-control-line] bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+                className="inline-block rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
               >
                 Withdraw consent
               </a>
-              <p className="mt-2 text-xs text-stone-500">
+              <p className="mt-2 text-xs text-ui-ink">
                 The withdrawal link works without signing in and can be used
                 once.
               </p>
@@ -498,7 +499,7 @@ function MarketingConsentSection({
                 <SubmitButton pending={pending}>
                   Allow product suggestions
                 </SubmitButton>
-                <p className="text-xs text-stone-500">
+                <p className="text-xs text-ui-ink">
                   You can withdraw this at any time from this page.
                 </p>
               </form>
@@ -544,7 +545,7 @@ function SuggestionCard({
         {" — "}
         {suggestion.sample}
       </p>
-      <p className="text-xs text-stone-500">{SUGGESTION_CARD_DISCLAIMER}</p>
+      <p className="text-xs text-ui-ink">{SUGGESTION_CARD_DISCLAIMER}</p>
     </div>
   );
 }

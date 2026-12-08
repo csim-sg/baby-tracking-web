@@ -18,6 +18,7 @@ import { envelopeMessage } from "../-auth-ui";
 import type { ChildProfileView } from "../../server/care/children";
 
 export const Route = createFileRoute("/app/")({
+  head: () => ({ meta: [{ title: "Child profiles — Toddlebook" }] }),
   loader: () => listChildrenFn(),
   component: DashboardPage,
 });
@@ -151,7 +152,7 @@ function DashboardPage() {
             {!initial.ok && initial.error.code === "PAYMENT_REQUIRED" && (
               <a
                 href="/app/billing"
-                className="font-semibold text-control-green underline underline-offset-2"
+                className="font-semibold text-ui-green underline underline-offset-2"
               >
                 Go to Billing
               </a>
@@ -183,14 +184,14 @@ function DashboardPage() {
                     <button
                       type="button"
                       onClick={() => setRenaming({ id: child.id, value: child.nickname })}
-                      className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-ui-green underline-offset-2 hover:underline"
                     >
                       Rename
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirming({ child, confirm: "" })}
-                      className="font-medium text-red-700 underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-red-700 underline-offset-2 hover:underline"
                     >
                       Delete
                     </button>
@@ -201,7 +202,7 @@ function DashboardPage() {
                     <div>
                       <label
                         htmlFor={`rename-${child.id}`}
-                        className="block text-xs font-medium text-stone-700"
+                        className="block text-sm font-medium text-stone-800"
                       >
                         New nickname
                       </label>
@@ -213,21 +214,21 @@ function DashboardPage() {
                         onChange={(event) =>
                           setRenaming({ id: child.id, value: event.target.value })
                         }
-                        className="mt-1 w-56 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm outline-none focus:border-[--color-control-green] focus:ring-2 focus:ring-[--color-control-green]/30"
+                        className="mt-1 w-full sm:w-56 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
                         required
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={pending}
-                      className="rounded-lg bg-[--color-control-green] px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                      className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
                     >
                       Save
                     </button>
                     <button
                       type="button"
                       onClick={() => setRenaming(null)}
-                      className="rounded-lg border border-[--color-control-line] px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                      className="rounded-lg border border-[--color-control-line] min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                     >
                       Cancel
                     </button>
@@ -254,21 +255,21 @@ function DashboardPage() {
                         setConfirming({ child, confirm: event.target.value })
                       }
                       autoComplete="off"
-                      className="w-56 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/30"
+                      className="w-full sm:w-56 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
                       required
                     />
                     <span className="flex gap-2">
                       <button
                         type="submit"
                         disabled={pending}
-                        className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                        className="rounded-lg bg-red-700 min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
                       >
                         Delete profile
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirming(null)}
-                        className="rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                        className="rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                       >
                         Cancel
                       </button>
@@ -302,14 +303,14 @@ function DashboardPage() {
               value={nickname}
               maxLength={40}
               onChange={(event) => setNickname(event.target.value)}
-              className="mt-1 w-64 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm outline-none focus:border-[--color-control-green] focus:ring-2 focus:ring-[--color-control-green]/30"
+              className="mt-1 w-full sm:w-64 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
               required
             />
           </div>
           <button
             type="submit"
             disabled={pending}
-            className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[--color-control-green] disabled:opacity-60"
+            className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:opacity-60"
           >
             Add profile
           </button>

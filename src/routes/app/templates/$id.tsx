@@ -26,6 +26,7 @@ import {
 import { envelopeMessage } from "../../-auth-ui";
 
 export const Route = createFileRoute("/app/templates/$id")({
+  head: () => ({ meta: [{ title: "Edit sheet template — Toddlebook" }] }),
   loader: ({ params }) => getTemplateFn({ data: { id: params.id } }),
   component: TemplateEditorPage,
 });
@@ -45,7 +46,7 @@ function TemplateEditorPage() {
         </p>
         <a
           href="/app/templates"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All templates
         </a>
@@ -161,7 +162,7 @@ function TemplateEditor({
         </h1>
         <a
           href="/app/templates"
-          className="text-sm font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center text-sm font-medium text-ui-green underline-offset-2 hover:underline"
         >
           ← All templates
         </a>
@@ -199,7 +200,7 @@ function TemplateEditor({
             value={name}
             maxLength={80}
             onChange={(event) => setName(event.target.value)}
-            className="mt-1 w-72 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm outline-none focus:border-[--color-control-green] focus:ring-2 focus:ring-[--color-control-green]/30"
+            className="mt-1 w-full sm:w-72 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
             required
           />
         </div>
@@ -218,7 +219,7 @@ function TemplateEditor({
                 daysPerPage: Number(event.target.value) === 1 ? 1 : 2,
               })
             }
-            className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             <option value={1}>1 day per page (up to 16 items)</option>
             <option value={2}>2 days per page (up to 7 items)</option>
@@ -240,7 +241,7 @@ function TemplateEditor({
                   .value as TemplateConfigV1["mainLanguage"],
               })
             }
-            className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             {SHEET_LANGUAGES.map((language) => (
               <option key={language} value={language}>
@@ -267,7 +268,7 @@ function TemplateEditor({
                     : (event.target.value as TemplateConfigV1["subLanguage"]),
               })
             }
-            className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+            className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
           >
             <option value="">None</option>
             {SHEET_LANGUAGES.map((language) => (
@@ -298,7 +299,7 @@ function TemplateEditor({
               <div>
                 <label
                   htmlFor={`item-label-${index}`}
-                  className="block text-xs font-medium text-stone-700"
+                  className="block text-sm font-medium text-stone-800"
                 >
                   Label (1–40)
                 </label>
@@ -310,7 +311,7 @@ function TemplateEditor({
                   onChange={(event) =>
                     updateItem(index, { label: event.target.value })
                   }
-                  className="mt-1 w-44 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                  className="mt-1 w-full sm:w-44 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                   required
                 />
               </div>
@@ -318,7 +319,7 @@ function TemplateEditor({
                 <div>
                   <label
                     htmlFor={`item-translation-${index}`}
-                    className="block text-xs font-medium text-stone-700"
+                    className="block text-sm font-medium text-stone-800"
                   >
                     {config.subLanguage} translation (optional)
                   </label>
@@ -331,14 +332,14 @@ function TemplateEditor({
                         translation: event.target.value.trim() || null,
                       })
                     }
-                    className="mt-1 w-44 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                    className="mt-1 w-full sm:w-44 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                   />
                 </div>
               )}
               <div>
                 <label
                   htmlFor={`item-icon-${index}`}
-                  className="block text-xs font-medium text-stone-700"
+                  className="block text-sm font-medium text-stone-800"
                 >
                   Icon
                 </label>
@@ -348,7 +349,7 @@ function TemplateEditor({
                   onChange={(event) =>
                     updateItem(index, { icon: event.target.value as IconKey })
                   }
-                  className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                  className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                 >
                   <option value={NO_ICON}>None (initials)</option>
                   {ICON_KEYS.map((icon) => (
@@ -361,7 +362,7 @@ function TemplateEditor({
               <button
                 type="button"
                 onClick={() => removeItem(index)}
-                className="rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+                className="rounded-lg border border-red-200 min-h-11 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
               >
                 Remove
               </button>
@@ -374,7 +375,7 @@ function TemplateEditor({
             <div>
               <label
                 htmlFor="new-item-label"
-                className="block text-xs font-medium text-stone-700"
+                className="block text-sm font-medium text-stone-800"
               >
                 Add item — label
               </label>
@@ -384,14 +385,14 @@ function TemplateEditor({
                 value={newLabel}
                 maxLength={40}
                 onChange={(event) => setNewLabel(event.target.value)}
-                className="mt-1 w-44 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full sm:w-44 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
               />
             </div>
             {config.subLanguage !== null && (
               <div>
                 <label
                   htmlFor="new-item-translation"
-                  className="block text-xs font-medium text-stone-700"
+                  className="block text-sm font-medium text-stone-800"
                 >
                   {config.subLanguage} translation
                 </label>
@@ -400,14 +401,14 @@ function TemplateEditor({
                   type="text"
                   value={newTranslation}
                   onChange={(event) => setNewTranslation(event.target.value)}
-                  className="mt-1 w-44 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                  className="mt-1 w-full sm:w-44 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
                 />
               </div>
             )}
             <div>
               <label
                 htmlFor="new-item-icon"
-                className="block text-xs font-medium text-stone-700"
+                className="block text-sm font-medium text-stone-800"
               >
                 Icon
               </label>
@@ -415,7 +416,7 @@ function TemplateEditor({
                 id="new-item-icon"
                 value={newIcon}
                 onChange={(event) => setNewIcon(event.target.value as IconKey)}
-                className="mt-1 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm"
+                className="mt-1 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base"
               >
                 <option value={NO_ICON}>None (initials)</option>
                 {ICON_KEYS.map((icon) => (
@@ -429,7 +430,7 @@ function TemplateEditor({
               type="button"
               onClick={addItem}
               disabled={!newLabel.trim()}
-              className="rounded-lg border border-[--color-control-line] px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+              className="rounded-lg border border-[--color-control-line] min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
             >
               Add item
             </button>
@@ -444,7 +445,7 @@ function TemplateEditor({
         <button
           type="submit"
           disabled={pending}
-          className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+          className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
         >
           Save template
         </button>

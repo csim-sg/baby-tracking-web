@@ -226,6 +226,9 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
     "/healthz",
     "/readyz",
     "/pricing",
+    "/privacy",
+    "/terms",
+    "/support",
   ];
 
   const configured = {
@@ -264,7 +267,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
     }
   });
 
-  it("cloud loads GTM on the exact root document and nowhere else", () => {
+  it("cloud loads GTM on public pages and /app, not auth/api/marketing/probes", () => {
     for (const CLOUD_APP_ENABLED of [undefined, "false", "true"]) {
       const config = parseRuntimeConfig({
         ...configured,
@@ -274,20 +277,38 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
       const enabled = ROUTES.filter((pathname) =>
         gtmEnabledForPath(config, pathname),
       );
-      expect(enabled).toEqual(["/"]);
+      expect(enabled).toEqual([
+        "/",
+        "/app",
+        "/app/billing",
+        "/app/settings",
+        "/app/logs",
+        "/app/logs/2019-07-15",
+        "/app/logs/2019-07-15/print",
+        "/app/templates",
+        "/pricing",
+        "/privacy",
+        "/terms",
+        "/support",
+      ]);
     }
   });
 
-  it("never enables GTM for a path that merely starts like the root", () => {
+  it("never enables GTM on auth, api, marketing-withdraw, or lookalike paths", () => {
     const config = parseRuntimeConfig({
       ...configured,
       DEPLOYMENT_MODE: "cloud",
     });
     for (const pathname of [
       "//evil.example",
-      "/app",
       "/api",
+      "/api/auth/ok",
       "/apps",
+      "/sign-in",
+      "/sign-up/extra",
+      "/marketing/withdraw",
+      "/healthz",
+      "/readyz",
       "/?utm_source=x",
       "https://evil.example/",
     ]) {

@@ -1137,7 +1137,7 @@ describe("structural guardrails (no backend coupling)", () => {
     }
   });
 
-  it("GTM stays cloud-`/`-only (server-flags and __root untouched in behavior)", () => {
+  it("GTM may load on cloud public pages and /app; auth stays out (boundary)", () => {
     const flags = readFileSync(
       join("src", "server", "server-flags.ts"),
       "utf8",
@@ -1152,10 +1152,11 @@ describe("structural guardrails (no backend coupling)", () => {
       join("src", "server", "analytics-boundary.ts"),
       "utf8",
     );
-    expect(boundary).toContain('pathname === "/"');
     for (const path of PUBLIC_PAGE_PATHS) {
-      expect(boundary).not.toContain(`"${path}"`);
+      expect(boundary).toContain(`"${path}"`);
     }
+    expect(boundary).toContain('pathname.startsWith("/app/")');
+    expect(boundary).toContain('pathname === "/sign-in"');
     const root = readFileSync(join(ROUTE_DIR, "__root.tsx"), "utf8");
     expect(root).toContain("getPublicRenderFlags");
     expect(root).not.toContain("/pricing");

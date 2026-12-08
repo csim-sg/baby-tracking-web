@@ -842,11 +842,20 @@ describe("billing page copy and architecture guardrails (FR-34; Founder decision
     expect(withoutComments).not.toMatch(/\bannual\b/i);
 
     // #40 AC: public disclosure pages are linked from the billing surface
-    // before live charging.
-    expect(withoutComments).toContain('href="/pricing"');
-    expect(withoutComments).toContain('href="/privacy"');
-    expect(withoutComments).toContain('href="/terms"');
-    expect(withoutComments).toContain('href="/support"');
+    // before live charging, and before the Subscribe control that leaves
+    // for Stripe Checkout (review loop 1).
+    const subscribeButton = withoutComments.indexOf("onClick={onStartCheckout}");
+    expect(subscribeButton).toBeGreaterThan(-1);
+    for (const href of [
+      'href="/pricing"',
+      'href="/privacy"',
+      'href="/terms"',
+      'href="/support"',
+    ]) {
+      const linkAt = withoutComments.indexOf(href);
+      expect(linkAt, href).toBeGreaterThan(-1);
+      expect(linkAt, href).toBeLessThan(subscribeButton);
+    }
   });
 
   it("app shell and settings link the same four disclosure pages (#40)", () => {

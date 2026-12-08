@@ -22,8 +22,9 @@
  * Price against before creating a Checkout session (`plan-contract.ts`).
  *
  * Issue #40 links `/pricing`, `/privacy`, `/terms` and `/support` from this
- * page (and the /app shell/settings) before live charging; Strategist-authored
- * public copy is not rewritten here.
+ * page (and the /app shell/settings) before live charging. On this page those
+ * four links render above Subscribe. Strategist-authored public copy is not
+ * rewritten here.
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -300,6 +301,53 @@ function BillingPage() {
 
       {error && <BillingNotice tone="error">{error}</BillingNotice>}
 
+      {/* Checkout leaves for Stripe from Subscribe; these four links come first. */}
+      <section
+        aria-labelledby="billing-disclosures-heading"
+        className="flex flex-col gap-3 rounded-xl border border-line bg-white p-5"
+      >
+        <h2
+          id="billing-disclosures-heading"
+          className="font-display text-lg font-extrabold text-stone-900"
+        >
+          Policies and support
+        </h2>
+        <p className="text-sm text-stone-600">
+          Read these pages before subscribing. They cover the initial launch
+          price, privacy notice, terms, refunds, merchant details and how to
+          contact support.
+        </p>
+        <nav
+          aria-label="Billing disclosures"
+          className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
+        >
+          <a
+            href="/pricing"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Pricing
+          </a>
+          <a
+            href="/privacy"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Privacy
+          </a>
+          <a
+            href="/terms"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Terms
+          </a>
+          <a
+            href="/support"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Support
+          </a>
+        </nav>
+      </section>
+
       {status && (
         <section
           aria-labelledby="plan-status-heading"
@@ -537,52 +585,6 @@ function BillingPage() {
             </dd>
           </div>
         </dl>
-      </section>
-
-      <section
-        aria-labelledby="billing-disclosures-heading"
-        className="flex flex-col gap-3 rounded-xl border border-line bg-white p-5"
-      >
-        <h2
-          id="billing-disclosures-heading"
-          className="font-display text-lg font-extrabold text-stone-900"
-        >
-          Policies and support
-        </h2>
-        <p className="text-sm text-stone-600">
-          Read these pages before subscribing. They cover the initial launch
-          price, privacy notice, terms, refunds, merchant details and how to
-          contact support.
-        </p>
-        <nav
-          aria-label="Billing disclosures"
-          className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
-        >
-          <a
-            href="/pricing"
-            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
-          >
-            Pricing
-          </a>
-          <a
-            href="/privacy"
-            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
-          >
-            Privacy
-          </a>
-          <a
-            href="/terms"
-            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
-          >
-            Terms
-          </a>
-          <a
-            href="/support"
-            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
-          >
-            Support
-          </a>
-        </nav>
       </section>
     </div>
   );

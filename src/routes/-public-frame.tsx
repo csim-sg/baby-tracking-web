@@ -5,26 +5,23 @@
  *
  * One frame, rendered from the -public-content.ts module: header with the
  * public nav landmark (cross-links between the four pages), a single main
- * landmark per page, the page-level draft notice (data-draft-notice, S1b),
+ * landmark per page, the page-level effective date (data-effective-date, S8),
  * and a footer with the F-01 merchant facts. Claim sentences render from
  * the typed segment/link model — no raw HTML strings, no markdown, no
- * absolute URLs; link targets are PublicPagePath values. Bare email
- * addresses linkify to mailto: only where the copy contains them (they are
- * contained to /support by test). Plain anchors only — full-document
- * loads, no client-side router state. The pages never load GTM/analytics
- * in any mode (the root document computes the flag from the route; cloud
- * `/` only), and no digital/DB/auth/billing module is imported here.
+ * absolute URLs except typed `ext` vendor privacy links. Internal targets
+ * are PublicPagePath values. Bare email addresses linkify to mailto: only
+ * where the copy contains them (contained to /support by test). Plain
+ * anchors — full-document loads. GTM is decided by the root pathname flag
+ * (cloud public + `/app` after #63); this frame imports no digital module.
  *
- * Pending slots render as visible, greppable tripwires (data-pending-slot)
- * so S8 can reject any page that still carries one; exactly four exist,
- * all on /privacy. Styling uses only existing Tailwind theme tokens;
- * app.css is unchanged and the `/` parity surface is untouched.
+ * Pending slots must stay empty after S8. Styling uses existing Tailwind
+ * theme tokens; app.css is unchanged and the `/` parity surface is untouched.
  */
 import type { ReactNode } from "react";
 
 import {
   BRAND_WORDMARK,
-  DRAFT_NOTICE,
+  EFFECTIVE_DATE,
   FOOTER_MERCHANT_CLAIM,
   HOME_LINK_LABEL,
   NAV_ARIA_LABEL,
@@ -151,10 +148,10 @@ export function PublicPageFrame({ page }: { page: PublicPage }) {
         </h1>
         <p className="mt-2 text-sm text-stone-600">{page.purpose.text}</p>
         <p
-          data-draft-notice={DRAFT_NOTICE.text}
-          className="mt-4 inline-block rounded-lg border border-dashed border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-chip-ink"
+          data-effective-date={EFFECTIVE_DATE.text}
+          className="mt-4 text-xs font-medium text-stone-600"
         >
-          {DRAFT_NOTICE.text}
+          {EFFECTIVE_DATE.text}
         </p>
         {page.sections.map((section) => (
           <section key={section.heading.id} className="mt-8">

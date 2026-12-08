@@ -13,16 +13,9 @@
  * - AC-S1b-3 the provenance map covers every rendered string; approved
  *   rows cite the unchanged SPEC-003 source IDs; the strategist-draft
  *   row-ID set is FROZEN (explicit allowlist, not a blanket exemption);
- * - AC-S1b-4 exactly four localized factual pending slots exist, all on
- *   /privacy, in deck order with deck labels/notes; no pending-40-*;
- * - AC-S1b-5 the draft notice "Draft — not yet in effect" renders on all
- *   four pages (data-draft-notice) and no effective date is invented;
- * - AC-S1b-6 the banned-claim scan (providers, regions, backup/RPO,
- *   compliance, tax, Discord, consent-gated analytics, SLA/uptime,
- *   guarantees, indemnity, software-licence premise) passes;
- * - AC-S1b-7 inline links use the typed segment model (PublicPagePath
- *   targets only, no absolute URLs, no raw HTML/markdown in the module);
- *   emails stay on /support and Stripe stays on /pricing;
+ * - S8: pending slots empty; effective date published; draft notice gone;
+ * - banned-claim scan (compliance/tax/Discord/consent-gated/SLA/etc.);
+ * - typed segment links (internal PublicPagePath + https vendor ext);
  * - AC-S1a structural guardrails remain: four routes, one h1, landmarks,
  *   `/` unchanged, import boundaries, digital-gate enumeration, GTM
  *   cloud-`/`-only.
@@ -42,7 +35,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BRAND_WORDMARK,
-  DRAFT_NOTICE,
+  EFFECTIVE_DATE,
   FOOTER_MERCHANT_CLAIM,
   HOME_LINK_LABEL,
   NAV_ARIA_LABEL,
@@ -439,7 +432,7 @@ describe("Strategist copy corrections (issue #57 comments 7415326499, 7415926380
 const EXPECTED_DRAFT_ROW_IDS = [
   // shared frame (deck "Shared frame" section + module editorial IDs)
   "BRAND-WORDMARK",
-  "DRAFT-NOTICE",
+  "EFFECTIVE-DATE",
   "NAV-ARIA",
   "NAV-HOME",
   "NAV-PRICING",
@@ -645,7 +638,7 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
       BRAND_WORDMARK.text,
       NAV_ARIA_LABEL.text,
       SKIP_LINK_LABEL.text,
-      DRAFT_NOTICE.text,
+      EFFECTIVE_DATE.text,
       HOME_LINK_LABEL.text,
       ...PUBLIC_NAV_LINKS.map((link) => link.label),
       claimText(FOOTER_MERCHANT_CLAIM),
@@ -911,7 +904,7 @@ describe("AC-S1b-6: banned-claim scan", () => {
       BRAND_WORDMARK.text,
       NAV_ARIA_LABEL.text,
       SKIP_LINK_LABEL.text,
-      DRAFT_NOTICE.text,
+      EFFECTIVE_DATE.text,
       HOME_LINK_LABEL.text,
       ...PUBLIC_NAV_LINKS.map((link) => link.label),
       claimText(FOOTER_MERCHANT_CLAIM),
@@ -993,29 +986,31 @@ describe("AC-S1b-4 / S8: no localized factual pending slots", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* AC-S1b-5: draft notice, no invented effective date                  */
+/* S8: effective date published; draft notice gone                     */
 /* ------------------------------------------------------------------ */
 
-describe("AC-S1b-5: draft notice on every page", () => {
-  it("renders the exact notice with the data-draft-notice tripwire", () => {
+describe("S8: effective date on every page", () => {
+  it("renders the effective date with the data-effective-date tripwire", () => {
     for (const path of PUBLIC_PAGE_PATHS) {
       const html = renderPage(path);
       expect(html).toContain(
-        `data-draft-notice="${DRAFT_NOTICE.text}"`,
+        `data-effective-date="${EFFECTIVE_DATE.text}"`,
       );
-      expect(html).toContain(`>${DRAFT_NOTICE.text}</p>`);
+      expect(html).toContain(`>${EFFECTIVE_DATE.text}</p>`);
+      expect(html).not.toContain("data-draft-notice");
+      expect(html).not.toContain("Draft — not yet in effect");
     }
-    expect(DRAFT_NOTICE.text).toBe("Draft — not yet in effect");
-    expect(DRAFT_NOTICE.id).toBe("DRAFT-NOTICE");
+    expect(EFFECTIVE_DATE.text).toBe("Effective date: 8 December 2026");
+    expect(EFFECTIVE_DATE.id).toBe("EFFECTIVE-DATE");
   });
 
-  it("no effective date is invented anywhere", () => {
-    for (const path of PUBLIC_PAGE_PATHS) {
-      const html = renderPage(path);
-      expect(html).not.toContain("data-effective-date");
-      expect(html).not.toMatch(/\bEffective date:\s*\d/);
-      expect(html).not.toMatch(/\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}/i);
-    }
+  it("privacy and terms name the published effective date", () => {
+    expect(claimText(pageClaims("/privacy").find((c) => c.id === "PV-34")!)).toContain(
+      "8 December 2026",
+    );
+    expect(claimText(pageClaims("/terms").find((c) => c.id === "TE-29")!)).toContain(
+      "8 December 2026",
+    );
   });
 
   it("shared frame labels match the deck (nav, home link, skip link)", () => {

@@ -48,8 +48,8 @@
  *   refund/uptime/recovery guarantees, software-licence premise. Verified
  *   vendor names (Mailgun, Stripe, Google Tag Manager / Google Analytics)
  *   and recovery-copy wording are allowed once founder-verified.
- * - No effective date is invented anywhere; the page-level draft notice is
- *   release metadata until S8 removes it. This copy pass keeps the notice.
+ * - S8 publication (founder 8 Dec 2026): draft notice removed; every public
+ *   page shows the effective date `8 December 2026`.
  */
 
 /** Page paths, in navigation order. Exactly these four; no other public page. */
@@ -226,14 +226,13 @@ export const HOME_LINK_LABEL: ProvenanceString = {
 };
 
 /**
- * Page-level draft notice, rendered on every public page (data-draft-notice).
- * A workflow label — not a cure for inaccurate copy and not an effective
- * date. No date is invented anywhere; S8 removes the notice.
+ * Page-level effective date (S8 publication). Founder-directed publish on
+ * 8 Dec 2026 (Asia/Singapore). Replaces the former draft notice.
  */
-export const DRAFT_NOTICE: ProvenanceString = {
-  id: "DRAFT-NOTICE",
+export const EFFECTIVE_DATE: ProvenanceString = {
+  id: "EFFECTIVE-DATE",
   source: D,
-  text: "Draft — not yet in effect",
+  text: "Effective date: 8 December 2026",
 };
 
 /**
@@ -632,7 +631,7 @@ export const PRIVACY_PAGE: PublicPage = {
         text(
           "PV-34",
           D,
-          "The effective date identifies the version of this notice that applies.",
+          "This notice is effective from 8 December 2026. The effective date identifies the version that applies.",
         ),
         text(
           "PV-35",
@@ -840,7 +839,7 @@ export const TERMS_PAGE: PublicPage = {
         text(
           "TE-29",
           D,
-          "The effective date identifies the version of these terms that applies.",
+          "These terms are effective from 8 December 2026. The effective date identifies the version that applies.",
         ),
       ],
     },
@@ -1088,10 +1087,10 @@ export function collectClaimSourceMap(): ClaimSourceMapRow[] {
     {
       scope: "shared",
       where: "Draft notice",
-      id: DRAFT_NOTICE.id,
-      status: provenanceStatus(DRAFT_NOTICE.source),
-      source: DRAFT_NOTICE.source,
-      text: DRAFT_NOTICE.text,
+      id: EFFECTIVE_DATE.id,
+      status: provenanceStatus(EFFECTIVE_DATE.source),
+      source: EFFECTIVE_DATE.source,
+      text: EFFECTIVE_DATE.text,
     },
     {
       scope: "shared",

@@ -85,4 +85,20 @@ describe("runtime image carries the operator commands (issue #37)", () => {
   it("the shipped notices directory is copied", () => {
     expect(sources).toContain("licenses");
   });
+
+  it("LICENSE, NOTICE, and THIRD-PARTY-LICENSES.md exist for the licenses copy", () => {
+    // Dockerfile copies each of these into /app/licenses when present (#37 R1;
+    // #41 OD-08). Absence here would silently ship an empty notices set.
+    for (const notice of [
+      "LICENSE",
+      "NOTICE",
+      "THIRD-PARTY-LICENSES.md",
+    ] as const) {
+      expect(existsSync(notice), `${notice} exists at repo root`).toBe(true);
+    }
+    const dockerfile = readFileSync("Dockerfile", "utf8");
+    expect(dockerfile).toMatch(
+      /for notice in LICENSE NOTICE THIRD-PARTY-LICENSES\.md/,
+    );
+  });
 });

@@ -53,14 +53,25 @@ jobs:
           chmod 600 "$HOME/.ssh/known_hosts"
           docker context create production --docker "host=ssh://${SSH_USER}@${SSH_HOST}"
           docker --context production info --format '{{.Name}}'
-      - name: Authenticate to AWS for encrypted runtime configuration
-        if: hashFiles('secrets/runtime.enc.env') != ''
+      - name: Authenticate to AWS via OIDC
+        if: >-
+          (hashFiles('.github/config/.prod.env') != '' || hashFiles('secrets/runtime.enc.env') != '') &&
+          vars.DEPLOY_AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ap-southeast-1
           role-to-assume: ${{ vars.DEPLOY_AWS_ROLE_ARN }}
-      - name: Decrypt optional runtime configuration
-        if: hashFiles('secrets/runtime.enc.env') != ''
+      - name: Authenticate to AWS via access keys
+        if: >-
+          (hashFiles('.github/config/.prod.env') != '' || hashFiles('secrets/runtime.enc.env') != '') &&
+          vars.DEPLOY_AWS_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ap-southeast-1
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      - name: Decrypt runtime configuration
+        if: hashFiles('.github/config/.prod.env') != '' || hashFiles('secrets/runtime.enc.env') != ''
         run: |
           set -euo pipefail
           curl -fsSL -o "$RUNNER_TEMP/sops" \
@@ -68,8 +79,39 @@ jobs:
           echo "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  $RUNNER_TEMP/sops" | sha256sum -c -
           chmod 700 "$RUNNER_TEMP/sops"
           umask 077
+          if [ -f .github/config/.prod.env ]; then
+            src=.github/config/.prod.env
+          else
+            src=secrets/runtime.enc.env
+          fi
           "$RUNNER_TEMP/sops" -d --input-type dotenv --output-type dotenv \
-            secrets/runtime.enc.env > "$RUNNER_TEMP/runtime.env"
+            "$src" > "$RUNNER_TEMP/runtime.env"
+          # Assemble DATABASE_URL from DB_* when only the split form is present.
+          python3 - <<'PY'
+          import os, urllib.parse
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "runtime.env"
+          lines = path.read_text().splitlines()
+          env = {}
+          for line in lines:
+              if not line.strip() or line.strip().startswith("#") or "=" not in line:
+                  continue
+              k, v = line.split("=", 1)
+              env[k] = v
+          if not env.get("DATABASE_URL"):
+              need = ["DB_HOST", "DB_NAME", "DB_USERNAME", "DB_PASSWORD"]
+              missing = [k for k in need if not env.get(k)]
+              if missing:
+                  raise SystemExit(f"missing DATABASE_URL and DB parts: {missing}")
+              user = urllib.parse.quote(env["DB_USERNAME"], safe="")
+              pw = urllib.parse.quote(env["DB_PASSWORD"], safe="")
+              env["DATABASE_URL"] = (
+                  f"postgresql://{user}:{pw}@{env['DB_HOST']}:5432/{env['DB_NAME']}"
+                  f"?sslmode=require"
+              )
+              with path.open("a", encoding="utf-8") as fh:
+                  fh.write(f"DATABASE_URL={env['DATABASE_URL']}\n")
+          PY
           # Compose reads this file locally and passes environment values to the remote engine.
           printf 'services:\n  toddlebook:\n    env_file:\n      - %s\n' "$RUNNER_TEMP/runtime.env" > "$RUNNER_TEMP/runtime-compose.yaml"
       - name: Deploy and wait for container health

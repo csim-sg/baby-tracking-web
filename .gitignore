@@ -4,6 +4,11 @@ dist/
 .env*
 secrets/*
 !secrets/*.enc.env
+!secrets/*.env.example
 .DS_Store
 scripts/parity/artifacts/
 .tanstack/
+
+# Founder cloud env (prefer SOPS-encrypted .prod.env; never add plaintext copies)
+.github/config/.prod.env.plain
+.github/config/.prod.env.local

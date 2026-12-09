@@ -16,3 +16,7 @@ scripts/acceptance/results/artifacts/
 .github/config/.prod.env.local
 coverage/
 test-results/
+
+# Founder cloud env plaintext siblings (encrypted .prod.env is committed)
+.github/config/.prod.env.plain
+.github/config/.prod.env.local

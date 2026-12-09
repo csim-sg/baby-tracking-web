@@ -358,12 +358,17 @@ Flags:
   source-availability terms and is not sufficient. Before an image release
   the release must record the exact base packages and license texts, verify
   the applicable GCC runtime exception against the shipped library versions,
-  and provide the corresponding GPL source or a valid accompanying offer or
-  offer information for the GPL binaries. Source and offer handling and the
-  GCC exception verification remain unresolved. The disposition records this
-  as the substantive remaining rights and release issue; it can be handled
-  through #37 packaging and release work, without commissioning a lawyer as
-  a project gate.
+  and provide the corresponding GPL source or a valid accompanying written
+  offer for the GPL binaries. A 2026-12-08 engineering note in
+  `SELF-HOST-RELEASE.md` records a retrieval map for the package versions in
+  section 3.1 (aports commits on `3.24-stable` whose APKBUILDs declare those
+  versions, plus the upstream URLs those APKBUILDs name) and records the
+  upstream GCC 15.2.0 runtime-library exception text next to the apk license
+  string. That note does not ship the source, does not publish an offer, and
+  does not verify the exception against objects installed in an image. The
+  `node:22-alpine` tag digest observed the same day differs from the digest
+  in section 3, so the map does not describe a fresh build. R4 stays open.
+  No lawyer is a project gate for this engineering record.
 - **R5 — Lucide and Feather. No incompatibility identified.** The ISC notice
   covers both Lucide and the Feather-derived icon portions and is absent from
   the browser chunks that carry the icons. Disposition: the ISC text and both
@@ -390,9 +395,14 @@ own fork and name guidance is in `CONTRIBUTING.md`.
   their notice texts stay required for image packaging under R1. R6 is closed
   for the inspected build and must be rechecked if the release build inputs
   change.
-- R4 is unresolved: source and offer handling for the GPL binaries and
-  verification of the GCC runtime exception are not done, and the Alpine
-  package texts are not included. Do not treat digest pinning alone as
+- R4 is unresolved. `SELF-HOST-RELEASE.md` now records how to retrieve the
+  Alpine build inputs named for the inventoried GPL package versions, and
+  the upstream GCC 15.2.0 runtime-library exception notice found in
+  `COPYING.RUNTIME` and `libatomic/libatomic_i.h`. Corresponding source is
+  still not in the image, no written offer is published, the exception is
+  not verified on shipped libraries, the Alpine package license texts are
+  not included, and the moving `node:22-alpine` tag is not the inventoried
+  digest. Do not treat the retrieval map or digest pinning alone as
   satisfaction of R4.
 - The project's own MIT `LICENSE` (copyright holder Antpolis Pte Ltd, year
   2026) and aggregated `NOTICE` are now present. They cover only the project's
@@ -404,8 +414,9 @@ own fork and name guidance is in `CONTRIBUTING.md`.
   shipped stylesheet (see Limitations). Restricting Tailwind's sources to
   application code would remove that coupling.
 - No merge, release or publication is authorized by this inventory or by the
-  disposition in section 4. Cloud gates #40 and #42 remain separate from
-  self-host release readiness.
+  disposition in section 4. Cloud gate #40 is Done on its own track and
+  stays separate from self-host release readiness. #42 remains open and
+  deferred on its own track. Neither is implied complete by an R4 note.
 
 ## 6. Full notice texts
 

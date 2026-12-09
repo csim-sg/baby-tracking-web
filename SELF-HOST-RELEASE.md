@@ -48,7 +48,8 @@ digest must not be overwritten.
 
 ## Release checklist
 
-- [ ] #36 self-host/core acceptance evidence is complete. (**still open**)
+- [x] #36 self-host/core acceptance evidence is complete (closed 2026-12-08;
+      board Done).
 - [x] #37 self-host Compose packaging, migrations, and operator documentation
       are complete (closed 2026-12-08). The Dockerfile copies `LICENSE`,
       `NOTICE`, and `THIRD-PARTY-LICENSES.md` into `/app/licenses` when
@@ -59,17 +60,16 @@ digest must not be overwritten.
 - [ ] CI and the required release checks pass on the tagged commit.
 - [ ] The release includes the license and third-party notices applicable to
       the distributed image, verified inside the built image (not only in the
-      repository tree).
+      repository tree). **R1 remains open at the release commit:** the
+      Dockerfile copies those files into `/app/licenses` when they exist in
+      the checkout. This repository has not verified that directory inside
+      an image built from a release commit. The moving `node:22-alpine` tag
+      is not that check.
 - [ ] **R4 — Alpine / `node:22-alpine` GPL base-image obligations (open).**
-      Before any image publication: record the exact base packages and their
-      license texts for the pinned digest; verify the applicable GCC runtime
-      library exception against the shipped `libstdc++` / `libgcc` /
-      `libatomic` versions; and provide corresponding GPL source, or a valid
-      accompanying written offer / offer information, for the GPL binaries
-      (`busybox`, `apk-tools`, and related packages listed in
-      `THIRD-PARTY-LICENSES.md` section 4). Pinning a digest alone is not
-      sufficient. This document does not invent a source-offer mechanism or
-      claim R4 is resolved.
+      The retrieval map and the shape of a GPL-2.0 written offer are recorded
+      in the next section for the package versions already inventoried. That
+      record does not ship corresponding source, does not publish an offer,
+      and does not verify every base-image package. R4 stays open.
 - [ ] Migration instructions, backup/restore boundaries, configuration
       requirements, and known limitations are in the release notes.
 - [ ] The published image digest matches the image built from the tagged
@@ -79,14 +79,136 @@ digest must not be overwritten.
 
 Do not publish a self-host release until every checklist item is evidenced.
 
+## R4 — base-image source retrieval (engineering record)
+
+This section is an engineering record of where the sources named by Alpine
+for specific inventoried package versions can be found, and of what a
+GPL-2.0 written offer would have to be. It is not legal advice, not a
+compliance certification, and not a statement that any image meets the
+licences of its base packages.
+
+The `Dockerfile` still uses the moving tag `node:22-alpine`. It is not
+digest-pinned. `THIRD-PARTY-LICENSES.md` records one earlier BuildKit
+resolution, `node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a`
+(Alpine 3.24.4 and the package versions in that file's section 3.1). On
+2026-12-08 the Docker Hub tag `library/node:22-alpine` reported tag digest
+`sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694`
+and linux/amd64 digest
+`sha256:6a0bf90f61533d4e81c50cde9fef48e29ee57f96ad8c8fe55b1d2dbeb234cb5f`.
+Neither equals the inventoried digest. The table below applies only to the
+inventoried versions. A recipient of a different image must read that
+image, not this table.
+
+### How a recipient locates the Alpine build inputs
+
+1. In the image actually received, read `/lib/apk/db/installed`. apk-tools
+   3.0.9 (`doc/apk-package.5.scd` at tag `v3.0.9`) names the keys used there:
+   `P` package, `V` version, `L` license, `o` origin, and `c` repo-commit
+   ("repository commit hash from which the package was built"). If `c:` is
+   present, that commit is the one to check out. This check did not re-read
+   an image, so it does not claim `c:` is populated in the inventoried
+   image. Subpackages share the origin's APKBUILD: `busybox-binsh` and
+   `ssl_client` with `busybox`; `libapk` with `apk-tools`;
+   `alpine-baselayout-data` with `alpine-baselayout`; `scanelf` with
+   `pax-utils`; `libgcc`, `libstdc++` and `libatomic` with `gcc`;
+   `musl-utils` with `musl`.
+2. If `c:` is absent, use aports branch `3.24-stable`
+   (`https://gitlab.alpinelinux.org/alpine/aports`) for an Alpine 3.24 image
+   and find the commit whose APKBUILD `pkgver` and `pkgrel` equal `V:`. Do
+   not use the branch tip when it has moved. On 2026-12-08 the tip of
+   `main/busybox` was `1.37.0-r32` and the tip of `main/apk-tools` was
+   `3.0.11-r0`; the inventoried image has `1.37.0-r31` and `3.0.9-r0`. The
+   commits in the table below were found that way.
+3. The build inputs named by that APKBUILD are the upstream file in
+   `source=` plus the patch and extra files in the same commit. The upstream
+   tarball alone is not the Alpine build.
+
+Checked on 2026-12-08 through the GitLab aports API: each commit below is
+on `3.24-stable`, and that commit's APKBUILD declares the inventoried
+`pkgver`/`pkgrel` and license string. Upstream URLs were probed only as
+noted. Nothing here was rebuilt, and no binary in an image was hash-matched
+to these inputs.
+
+| Origin | Image packages | Version | aports commit | What `source=` names |
+| --- | --- | --- | --- | --- |
+| `main/busybox` | `busybox`, `busybox-binsh`, `ssl_client` | 1.37.0-r31 | `c3ef5d10e6ef6528852c51f0564963e2f8c1be19` | `https://busybox.net/downloads/busybox-1.37.0.tar.bz2` (HTTP 200) plus patches in that commit. License field `GPL-2.0-only`. |
+| `main/apk-tools` | `apk-tools`, `libapk` | 3.0.9-r0 | `13685e8f2cf1c103cbba2fb9efcfcf19f4918df0` | `https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v3.0.9/apk-tools-v3.0.9.tar.gz` (HTTP 200, `application/octet-stream`; body not hashed) plus `repo-hash-sha1.patch`. License field `GPL-2.0-only`. |
+| `main/alpine-baselayout` | `alpine-baselayout`, `alpine-baselayout-data` | 3.7.2-r1 | `60a7585bbab2fa0f762504eb617dbca90216e31f` | Files in that commit, plus the netbase v6.4 `protocols` and `services` URLs named in the APKBUILD. Those two URLs were not confirmed as file content in this check. License field `GPL-2.0-only`. |
+| `main/pax-utils` | `scanelf` | 1.3.9-r1 | `c61801eeacb3ffcd9c2025b09e402153bb93fb39` | `https://dev.gentoo.org/~sam/distfiles/app-misc/pax-utils/pax-utils-1.3.9.tar.xz` (HTTP 200). License field `GPL-2.0-only`. |
+| `main/gcc` | `libgcc`, `libstdc++`, `libatomic` | 15.2.0-r5 | `fd4fecacbfd0cd40be42efa3c9d72bc03a88428c` | `https://gcc.gnu.org/pub/gcc/releases/gcc-15.2.0/gcc-15.2.0.tar.xz` (HTTP 200) plus Alpine patches in that commit. License field `GPL-2.0-or-later AND LGPL-2.1-or-later`. |
+| `main/musl` | `musl-utils` | 1.2.6-r3 | `8f79d39391b46d6dbf1800fb68b8212a21d5ee2e` | Subpackage license field `MIT AND BSD-2-Clause AND GPL-2.0-or-later`. The musl tarball URL named by the APKBUILD was not fetched (connection to `musl.libc.org` timed out). The GPL input found in that commit is `main/musl/iconv.c`, whose header says it is licensed under GPL version 2 or later. `getent.c` and `getconf.c` in the same commit are BSD-2-Clause. The `musl` package license field itself is `MIT`. |
+
+License texts for these Alpine packages are still absent from the image, as
+recorded in `THIRD-PARTY-LICENSES.md` section 3.1. Other base-image packages
+in that section (OpenSSL, `ca-certificates-bundle`, `musl`, `zlib`,
+`alpine-keys`, `alpine-release`) are also still without their license texts
+in the image. This section does not close that gap.
+
+### Written offer
+
+The rows whose license field is `GPL-2.0-only` are busybox, apk-tools,
+alpine-baselayout and pax-utils. `main/musl/iconv.c` at the musl commit
+above states GPL version 2 or later. GPL-2.0 section 3 allows object-code
+distribution when the distributor also either accompanies the object code
+with the complete corresponding machine-readable source, or accompanies it
+with a written offer, valid for at least three years, to give any third
+party that source for a charge no more than the cost of physically
+performing the distribution. Passing on someone else's offer is limited to
+noncommercial distribution.
+
+This repository does not put that source in the image and does not publish
+such an offer. The table is a retrieval map for the inventoried versions.
+It is not source accompanying a distributed image, and it is not a written
+offer from Antpolis. Publishing this map does not meet either alternative.
+
+### GCC runtime-library exception
+
+The inventoried apk database and the gcc APKBUILD at
+`fd4fecacbfd0cd40be42efa3c9d72bc03a88428c` both give
+`libgcc`, `libstdc++` and `libatomic` 15.2.0-r5 the license string
+`GPL-2.0-or-later AND LGPL-2.1-or-later`. That string does not name a
+runtime exception.
+
+Upstream GCC 15.2.0, the tarball named by that APKBUILD, ships
+`COPYING.RUNTIME`: "GCC RUNTIME LIBRARY EXCEPTION, Version 3.1, 31 March
+2009". Fetched from the `gcc-mirror/gcc` tag `releases/gcc-15.2.0`, that
+text says the exception is an additional permission under GPLv3 section 7
+and applies to a given file that bears a notice that the file is governed
+by GPLv3 along with the exception. `libatomic/libatomic_i.h` at that same
+tag carries that notice (GPL version 3 or later, plus exception 3.1).
+
+Not verified, and therefore not claimed: that the Alpine patches at the
+commit above preserve that notice; that the installed `libgcc`,
+`libstdc++` or `libatomic` objects in any Toddlebook or `node:22-alpine`
+image were built from that tarball plus those patches; that `libstdc++`
+and `libgcc` headers in the tarball were each inspected; or that the
+exception covers any program those libraries are linked into. The exception
+is the upstream document to read next to the apk license string. It is not
+a verified property of the shipped libraries.
+
+### R4 stays open
+
+R4 remains an open release gate. Still required before any image
+publication: pin and re-inventory the digest that is actually built; ship
+the base-package license texts or otherwise keep them with the image;
+accompany the GPL object code with its corresponding source or with a real
+written offer from the distributor; and verify the GCC runtime exception
+against the shipped library versions. Digest pinning alone does not close
+R4. This section does not close it either.
+
 ## Traceability note — cloud gates remain separate
 
 Cloud charging and its launch gates are **not** evidence of self-host release
-readiness. Specifically:
+readiness, and self-host release work is not evidence that cloud charging
+may start. Specifically:
 
-- #40 (pre-charging privacy / terms / tax / support) remains open or deferred
-  on its own track.
-- #42 (restore drill / RPO–RTO evidence) remains open or deferred on its own
-  track.
+- #40 (pre-charging privacy / terms / tax / support) is Done on the cloud
+  track (closed 2026-12-08). That closure stays on the cloud track. It does
+  not satisfy a self-host release checklist item and does not mean a
+  self-host release is a cloud launch.
+- #42 (restore drill / RPO–RTO evidence) remains open and deferred. As of
+  2026-12-08 the issue is open and the board state is Blocked. Progress on
+  #41 does not complete it.
 
-Closing or progressing #41 must not imply those cloud gates are complete.
+Closing or progressing #41 must not imply that the cloud track and the
+self-host release track are the same gate.

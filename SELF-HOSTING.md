@@ -264,9 +264,10 @@ docker compose -f compose.selfhost.yaml exec app ls /app/licenses
 The third-party inventory is [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
 Licence texts for the `node:22-alpine` base-image packages are not in the
 image. [`SELF-HOST-RELEASE.md`](SELF-HOST-RELEASE.md) records where the Alpine
-sources named for the inventoried GPL package versions can be retrieved, and
-what a written offer would have to contain. That record does not put the
-source in the image and does not state that the image meets those licences.
+sources named for the inventoried GPL package versions can be retrieved.
+[`GPL-SOURCE-OFFER.md`](GPL-SOURCE-OFFER.md) is an unpublished template a
+founder could adopt later. It is not a written offer, it is not in force,
+and neither file states that the image meets those licences.
 
 ## Commands that do nothing in self-host
 

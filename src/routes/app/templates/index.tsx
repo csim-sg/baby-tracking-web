@@ -18,6 +18,7 @@ import {
 import { envelopeMessage } from "../../-auth-ui";
 
 export const Route = createFileRoute("/app/templates/")({
+  head: () => ({ meta: [{ title: "Sheet templates — Toddlebook" }] }),
   loader: () => listTemplatesFn(),
   component: TemplatesPage,
 });
@@ -171,11 +172,11 @@ function TemplatesPage() {
                   <span className="flex flex-col">
                     <a
                       href={`/app/templates/${template.id}`}
-                      className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
                     >
                       {template.name}
                     </a>
-                    <span className="text-xs text-stone-500">
+                    <span className="text-xs text-ui-ink">
                       {template.itemCount}{" "}
                       {template.itemCount === 1 ? "item" : "items"} · updated{" "}
                       {template.updatedAt.slice(0, 10)}
@@ -184,7 +185,7 @@ function TemplatesPage() {
                   <span className="flex gap-2 text-sm">
                     <a
                       href={`/app/templates/${template.id}`}
-                      className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center font-medium text-ui-green underline-offset-2 hover:underline"
                     >
                       Edit
                     </a>
@@ -193,14 +194,14 @@ function TemplatesPage() {
                       onClick={() =>
                         setRenaming({ id: template.id, value: template.name })
                       }
-                      className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-ui-green underline-offset-2 hover:underline"
                     >
                       Rename
                     </button>
                     <button
                       type="button"
                       onClick={() => setDeleting(template)}
-                      className="font-medium text-red-700 underline-offset-2 hover:underline"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-medium text-red-700 underline-offset-2 hover:underline"
                     >
                       Delete
                     </button>
@@ -214,7 +215,7 @@ function TemplatesPage() {
                     <div>
                       <label
                         htmlFor={`rename-${template.id}`}
-                        className="block text-xs font-medium text-stone-700"
+                        className="block text-sm font-medium text-stone-800"
                       >
                         New name (1–80 characters)
                       </label>
@@ -229,21 +230,21 @@ function TemplatesPage() {
                             value: event.target.value,
                           })
                         }
-                        className="mt-1 w-64 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm outline-none focus:border-[--color-control-green] focus:ring-2 focus:ring-[--color-control-green]/30"
+                        className="mt-1 w-full sm:w-64 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
                         required
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={pending}
-                      className="rounded-lg bg-[--color-control-green] px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                      className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
                     >
                       Save
                     </button>
                     <button
                       type="button"
                       onClick={() => setRenaming(null)}
-                      className="rounded-lg border border-[--color-control-line] px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                      className="rounded-lg border border-[--color-control-line] min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                     >
                       Cancel
                     </button>
@@ -262,14 +263,14 @@ function TemplatesPage() {
                       <button
                         type="submit"
                         disabled={pending}
-                        className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                        className="rounded-lg bg-red-700 min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
                       >
                         Delete template
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleting(null)}
-                        className="rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                        className="rounded-lg border border-[--color-control-line] bg-white min-h-11 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                       >
                         Cancel
                       </button>
@@ -314,14 +315,14 @@ function TemplatesPage() {
               maxLength={80}
               onChange={(event) => setName(event.target.value)}
               placeholder="Default sheet"
-              className="mt-1 w-64 rounded-lg border border-[--color-control-line] bg-white px-3 py-2 text-sm outline-none focus:border-[--color-control-green] focus:ring-2 focus:ring-[--color-control-green]/30"
+              className="mt-1 w-full sm:w-64 rounded-lg border border-[--color-control-line] bg-white min-h-11 px-3 py-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green"
               required
             />
           </div>
           <button
             type="submit"
             disabled={pending}
-            className="rounded-lg bg-[--color-control-green] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[--color-control-green] disabled:opacity-60"
+            className="rounded-lg bg-ui-green min-h-11 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green disabled:opacity-60"
           >
             Create template
           </button>

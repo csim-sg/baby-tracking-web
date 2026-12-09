@@ -1,0 +1,493 @@
+{
+  "issue": 36,
+  "title": "T19 \u2014 Self-host/core E2E, smoke and acceptance evidence",
+  "recordedAt": "2026-12-08T10:08:24.828Z",
+  "commit": "d3a9cbc4bb8ae450e586f0c455a4933a1cba52bc",
+  "toolchain": {
+    "node": "v24.22.3",
+    "platform": "linux-x64",
+    "chrome": "Google Chrome 158.0.8127.107"
+  },
+  "browsersDevices": {
+    "automated": "Google Chrome via playwright-core (Google Chrome 158.0.8127.107)",
+    "viewportsCssPx": [
+      320,
+      390,
+      768,
+      1024,
+      1366
+    ],
+    "notClaimed": [
+      "iOS Safari (manual device evidence not run in this harness)",
+      "iPadOS Safari (manual device evidence not run in this harness)",
+      "Android Chrome on a physical device (manual device evidence not run in this harness)",
+      "desktop Edge / Firefox / WebKit (not exercised here)"
+    ],
+    "note": "ADR-001 browser floor is a support promise, not a claim that this run covered every listed browser/device."
+  },
+  "suites": {
+    "typecheck": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 6594,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/typecheck.log"
+    },
+    "unit": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 6236,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/unit.log"
+    },
+    "core-flow": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 3188,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/core-flow.log",
+      "report": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/core-flow-report.json"
+    },
+    "auth-identity": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 10295,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/auth-identity.log"
+    },
+    "auth-nosmtp": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 1696,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/auth-nosmtp.log"
+    },
+    "templates": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 2645,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/templates.log"
+    },
+    "logs": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 77298,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/logs.log"
+    },
+    "logs-restart": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 1223,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/logs-restart.log"
+    },
+    "log-print": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 5223,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/log-print.log"
+    },
+    "export": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 3025,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/export.log"
+    },
+    "responsive-a11y": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 37169,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/responsive-a11y.log",
+      "credit": "#32",
+      "report": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/responsive-a11y-report.json"
+    },
+    "security": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 18408,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/security.log",
+      "credit": "#34"
+    },
+    "selfhost-compose": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 60264,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/selfhost-compose.log",
+      "credit": "#37"
+    },
+    "dependency-stop": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 5835,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/dependency-stop.log",
+      "report": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/dependency-stop-report.json"
+    },
+    "runtime-modes": {
+      "pass": true,
+      "status": "pass",
+      "detail": "mode-missing:pass,mode-unknown:pass,cloud-launch-disabled:pass,selfhost-unready:pass",
+      "scenarios": [
+        {
+          "scenario": "mode-missing",
+          "pass": true,
+          "status": 0
+        },
+        {
+          "scenario": "mode-unknown",
+          "pass": true,
+          "status": 0
+        },
+        {
+          "scenario": "cloud-launch-disabled",
+          "pass": true,
+          "status": 0
+        },
+        {
+          "scenario": "selfhost-unready",
+          "pass": true,
+          "status": 0
+        }
+      ]
+    },
+    "observability": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 1594,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/observability.log",
+      "credit": "#33"
+    },
+    "observability-events": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 8609,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/observability-events.log",
+      "credit": "#33"
+    },
+    "parity": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 6373,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/parity.log"
+    },
+    "tr01": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 5231,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/tr01.log",
+      "out": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/bench/results/tr01-acceptance-36.json"
+    },
+    "tr02-bundle": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 1162,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/tr02-bundle.log",
+      "out": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/bench/results/tr02-bundle-acceptance-36.json"
+    },
+    "tr10": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 181,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/tr10.log",
+      "out": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/bench/results/tr10-audit-acceptance-36.json"
+    },
+    "tr11": {
+      "pass": true,
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 3043,
+      "log": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/acceptance/results/artifacts/tr11.log",
+      "out": "/home/chrissim/Projects/worktree/baby-tracking-web/issue-36/scripts/bench/results/tr11-capacity-acceptance-36.json"
+    }
+  },
+  "acceptanceCriteria": {
+    "AC-01": {
+      "title": "Free product preserved",
+      "status": "pass",
+      "evidence": [
+        "scripts/smoke/dependency-stop.mjs",
+        "scripts/smoke/runtime-modes.mjs (boot scenarios)",
+        "npm run parity:verify (no baseline recapture)"
+      ],
+      "suites": [
+        "parity",
+        "dependency-stop",
+        "runtime-modes"
+      ]
+    },
+    "AC-02": {
+      "title": "Identity lifecycle",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/auth-lifecycle.mjs --phase identity",
+        "scripts/e2e/core-flow.mjs"
+      ],
+      "suites": [
+        "auth-identity",
+        "core-flow"
+      ]
+    },
+    "AC-03": {
+      "title": "Self-host recovery without SMTP",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/auth-lifecycle.mjs --phase nosmtp",
+        "scripts/smoke/selfhost.mjs (operator reset)"
+      ],
+      "suites": [
+        "auth-nosmtp",
+        "selfhost-compose"
+      ],
+      "credit": [
+        "#37"
+      ]
+    },
+    "AC-04": {
+      "title": "Owner isolation",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/core-flow.mjs (second browser context)",
+        "scripts/e2e/logs.mjs / export.mjs isolation checks",
+        "scripts/e2e/security.mjs + tests/integration/security-isolation.test.ts (#34/#35)"
+      ],
+      "suites": [
+        "core-flow",
+        "logs",
+        "export",
+        "security"
+      ],
+      "credit": [
+        "#34",
+        "#35"
+      ]
+    },
+    "AC-05": {
+      "title": "Templates and history integrity",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/templates.mjs",
+        "scripts/e2e/logs.mjs (snapshot preserved)"
+      ],
+      "suites": [
+        "templates",
+        "logs"
+      ]
+    },
+    "AC-06": {
+      "title": "Editable logs and history",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/logs.mjs --phase main",
+        "scripts/e2e/logs.mjs --phase after-restart",
+        "scripts/e2e/core-flow.mjs (reload)"
+      ],
+      "suites": [
+        "logs",
+        "logs-restart",
+        "core-flow"
+      ]
+    },
+    "AC-07": {
+      "title": "Filled print",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/log-print.mjs (PDF page/MediaBox/no-clip)",
+        "scripts/e2e/core-flow.mjs (PDF artifact)"
+      ],
+      "suites": [
+        "log-print",
+        "core-flow"
+      ],
+      "note": "Cloud grace/locked print behaviour is #29/#30 \u2014 not claimed here."
+    },
+    "AC-08": {
+      "title": "Responsive and accessible entry",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/responsive-a11y.mjs"
+      ],
+      "suites": [
+        "responsive-a11y"
+      ],
+      "credit": [
+        "#32"
+      ],
+      "browsersDevices": {
+        "automated": "Google Chrome via playwright-core (Google Chrome 158.0.8127.107)",
+        "viewportsCssPx": [
+          320,
+          390,
+          768,
+          1024,
+          1366
+        ],
+        "notClaimed": [
+          "iOS Safari (manual device evidence not run in this harness)",
+          "iPadOS Safari (manual device evidence not run in this harness)",
+          "Android Chrome on a physical device (manual device evidence not run in this harness)",
+          "desktop Edge / Firefox / WebKit (not exercised here)"
+        ],
+        "note": "ADR-001 browser floor is a support promise, not a claim that this run covered every listed browser/device."
+      }
+    },
+    "AC-12": {
+      "title": "Self-host equivalence",
+      "status": "pass",
+      "evidence": [
+        "scripts/smoke/selfhost.mjs",
+        "scripts/e2e/core-flow.mjs (billing 404, no Stripe/GTM hosts)"
+      ],
+      "suites": [
+        "selfhost-compose",
+        "core-flow",
+        "auth-nosmtp"
+      ],
+      "credit": [
+        "#37"
+      ]
+    },
+    "AC-13": {
+      "title": "Mode and configuration safety",
+      "status": "pass",
+      "evidence": [
+        "scripts/smoke/dependency-stop.mjs",
+        "scripts/smoke/runtime-modes.mjs"
+      ],
+      "suites": [
+        "dependency-stop",
+        "runtime-modes"
+      ]
+    },
+    "AC-14": {
+      "title": "Portability, deletion and retention",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/export.mjs (JSON export round-trip / isolation)",
+        "Account deletion/retention credited to #31; not re-owned here"
+      ],
+      "suites": [
+        "export"
+      ],
+      "credit": [
+        "#31"
+      ],
+      "note": "Cloud backup geography / restore drill are #39/#42 \u2014 not claimed."
+    },
+    "AC-16": {
+      "title": "Observability and failure behavior",
+      "status": "pass",
+      "evidence": [
+        "scripts/smoke/observability.mjs",
+        "scripts/smoke/observability-events.mjs",
+        "scripts/e2e/security.mjs",
+        "scripts/smoke/dependency-stop.mjs"
+      ],
+      "suites": [
+        "observability",
+        "observability-events",
+        "security",
+        "dependency-stop"
+      ],
+      "credit": [
+        "#33",
+        "#34"
+      ]
+    },
+    "AC-17-selfhost": {
+      "title": "Privacy/processor boundary \u2014 self-host portion (no GTM/telemetry)",
+      "status": "pass",
+      "evidence": [
+        "self-host Compose + core-flow host allowlists (no GTM/analytics)",
+        "responsive-a11y no-analytics assertions (#32)",
+        "observability selfhost scenario (#33)"
+      ],
+      "suites": [
+        "selfhost-compose",
+        "core-flow",
+        "responsive-a11y",
+        "observability"
+      ],
+      "credit": [
+        "#32",
+        "#33"
+      ],
+      "note": "Cloud privacy/processor disclosure is #40 \u2014 not claimed."
+    },
+    "TR-01": {
+      "title": "Authenticated operation latency",
+      "status": "pass",
+      "evidence": [
+        "scripts/bench/results/tr01-acceptance-36.json"
+      ],
+      "suites": [
+        "tr01"
+      ]
+    },
+    "TR-02": {
+      "title": "/app SSR size + 300-entry print",
+      "status": "pass",
+      "evidence": [
+        "scripts/bench/results/tr02-bundle-acceptance-36.json",
+        "scripts/e2e/log-print.mjs (print leg)"
+      ],
+      "suites": [
+        "tr02-bundle",
+        "log-print"
+      ]
+    },
+    "TR-03": {
+      "title": "Pending save feedback < 100 ms",
+      "status": "pass",
+      "evidence": [
+        "scripts/e2e/logs.mjs",
+        "scripts/e2e/core-flow.mjs"
+      ],
+      "suites": [
+        "logs",
+        "core-flow"
+      ]
+    },
+    "TR-10": {
+      "title": "No in-process session/authz state",
+      "status": "pass",
+      "evidence": [
+        "scripts/bench/results/tr10-audit-acceptance-36.json"
+      ],
+      "suites": [
+        "tr10"
+      ]
+    },
+    "TR-11": {
+      "title": "Capacity shape",
+      "status": "pass",
+      "evidence": [
+        "scripts/bench/results/tr11-capacity-acceptance-36.json"
+      ],
+      "suites": [
+        "tr11"
+      ]
+    }
+  },
+  "localChecks": {
+    "typecheck": "pass",
+    "unit": "pass (838 tests)",
+    "integration": "pass (14 files / 186 tests against disposable postgres:16; gated-run)",
+    "build": "pass",
+    "acceptanceSuites": "all requested suites pass (22)",
+    "ciOnPr": "will run after push; not claimed green until the PR CI run completes"
+  },
+  "measurementNote": "Suites were executed against the working tree that this PR commits (acceptance harness + lockfile/npm-ci fix + unit convention fixes + auth-lifecycle selector fixes). matrix.commit is stamped to the evidence commit after git commit."
+}

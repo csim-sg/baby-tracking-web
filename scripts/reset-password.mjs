@@ -7,7 +7,8 @@
  * handler or server function exposes it, and it is not part of the built
  * server output (scripts/ are not copied into .output). Cloud operators use
  * it only as a documented break-glass procedure; self-host operators use it
- * as THE recovery path when SMTP is absent. Image packaging is issue #37.
+ * as THE recovery path when SMTP is absent. The runtime image carries it
+ * (`node scripts/reset-password.mjs` in the app container; SELF-HOSTING.md).
  *
  * Usage:
  *   npm run reset-password -- <email> <new-password>
@@ -26,6 +27,8 @@
  *
  * Exit codes: 0 success, 1 any failure (no account found, DB error).
  * Output never echoes the connection URL, the password, or any token.
+ * (Issue #33: the target line used to print a credential-masked URL; a
+ * masked URL still names the host and database, so it is no longer shown.)
  */
 import { Pool } from "pg";
 import { hashPassword } from "better-auth/crypto";
@@ -58,11 +61,9 @@ if (!databaseUrl || databaseUrl.trim() === "") {
   fail("DATABASE_URL is not set");
 }
 
-/** Masks credentials; connection URLs are never echoed whole. */
-function sanitizeUrl(url) {
-  return url.replace(/\/\/[^@/]*@/, "//***@");
-}
-console.log(`reset-password: target ${sanitizeUrl(databaseUrl)}`);
+// The connection URL is never logged — not even masked (SPEC §Observability
+// "Logs"; issue #33): a host or database name is still part of the URL.
+console.log("reset-password: target database set (connection URL is never logged)");
 
 const pool = new Pool({
   connectionString: databaseUrl,

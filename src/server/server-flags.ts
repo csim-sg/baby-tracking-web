@@ -7,49 +7,46 @@
 // the RPC stub plus the serialized boolean result. No environment value
 // crosses to the client — only the derived flag does.
 //
-// GTM loads on cloud `/` ONLY. Auth pages, /app, API paths and any other
-// path never load it, in either mode; self-host and a missing/unknown
-// DEPLOYMENT_MODE load no analytics anywhere (FR-03; FR-38; ARCH-002
-// analytics boundary). The caller passes the document's pathname — the
-// route-aware decision is computed from the route, not from client state.
+// GTM on cloud public pages + `/app/*` only after analytics consent
+// (founder #63). Auth, `/api`, marketing-withdraw, health probes, self-host,
+// a missing/unknown DEPLOYMENT_MODE, and a missing consent cookie never load
+// it (FR-03; FR-38; ARCH-002 analytics boundary). The pathname comes from
+// the document request. Consent is the signed cookie, not a client boolean
+// and not a database read — this module stays off the pool and the auth
+// instance (FR-02). The decision is `gtmMayLoad` in ./analytics-boundary.ts.
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 
+import { gtmMayLoad } from "./analytics-boundary";
+import { analyticsConsentGrantedFromCookieHeader } from "./analytics-consent-cookie";
 import { readRuntimeConfig } from "./runtime-config";
 
 export type PublicRenderFlags = {
   gtmEnabled: boolean;
 };
 
-/** Paths that must NEVER carry analytics, whatever the mode (FR-03/FR-38). */
-function isDigitalPath(pathname: string): boolean {
-  return (
-    pathname.startsWith("/app") ||
-    pathname.startsWith("/api") ||
-    pathname === "/sign-in" ||
-    pathname === "/sign-up" ||
-    pathname === "/forgot-password" ||
-    pathname === "/reset-password" ||
-    pathname === "/verify-email" ||
-    pathname.startsWith("/sign-in/") ||
-    pathname.startsWith("/sign-up/") ||
-    pathname.startsWith("/forgot-password/") ||
-    pathname.startsWith("/reset-password/") ||
-    pathname.startsWith("/verify-email/")
-  );
+function requestCookieHeader(): string | undefined {
+  try {
+    return getRequest()?.headers.get("cookie") ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export const getPublicRenderFlags = createServerFn({ method: "GET" })
   .validator((d: unknown) => d as { pathname?: string })
   .handler(({ data }): PublicRenderFlags => {
     const config = readRuntimeConfig();
-    const pathname = ((data as { pathname?: string } | undefined)?.pathname ?? "/").split("?")[0];
-    // FR-03: cloud `/` continues to load GTM as today (config validity of
-    // the digital surface does not gate the tag); everything else — cloud
-    // or not — loads none.
-    const gtmEnabled =
-      config.mode.known &&
-      config.mode.value === "cloud" &&
-      pathname === "/" &&
-      !isDigitalPath(pathname);
-    return { gtmEnabled };
+    const pathname = (
+      (data as { pathname?: string } | undefined)?.pathname ?? "/"
+    ).split("?")[0];
+    // Digital-surface readiness does not gate the tag. Path, mode, and
+    // consent do. A cookie read that throws is not consent.
+    const analyticsConsentGranted = analyticsConsentGrantedFromCookieHeader(
+      requestCookieHeader(),
+      process.env.AUTH_SECRET,
+    );
+    return {
+      gtmEnabled: gtmMayLoad(config, pathname, analyticsConsentGranted),
+    };
   });

@@ -1,0 +1,184 @@
+{
+  "benchmark": "TR-01 authenticated operation latency (selfhost mode)",
+  "requirement": "SPEC TR-01: p95 ≤ 300 ms and p99 ≤ 1 s per authenticated operation",
+  "recordedAt": "2026-12-08T10:14:01.887Z",
+  "commit": "6f58803c732ceedd54161d20e93b6912e06eda9f",
+  "toolchain": {
+    "node": "v24.22.3",
+    "platform": "linux-x64",
+    "npm": "11.6.2"
+  },
+  "database": {
+    "version": "PostgreSQL 16.16",
+    "url": "postgres://127.0.0.1:35659/toddlebook"
+  },
+  "topology": "one app instance (production Nitro build, selfhost mode) and one PostgreSQL 16 container on the SAME host, loopback measured path; no tunnel",
+  "mode": "selfhost (entitlement composes as `full` without reading billing state)",
+  "hostDbClockOffsetMs": 0,
+  "seededShape": {
+    "account": "one authenticated account (real sign-up page)",
+    "children": 9,
+    "templates": 6,
+    "logs": 41,
+    "entries": 10000,
+    "note": "seeded via SQL as data setup; every measured operation is a real authenticated RPC call"
+  },
+  "samplesPerOperation": {
+    "reads": 50,
+    "mutationCycles": 40,
+    "entryOperations": 25,
+    "note": "children.get does not exist as a separate server function (children.list is the only children read); logs.update does not exist (FR-17 immutable snapshot); entries have no separate list read (served by logs.get)"
+  },
+  "rateLimitNote": "only entry writes are rate-limited (30/10 min per account); rate_limit rows were cleared BETWEEN the three entry sample groups so sampling stays inside the policy budget; the limiter itself ran in every measured operation",
+  "results": {
+    "children.list": {
+      "n": 50,
+      "min": 3.2,
+      "p50": 3.9,
+      "p95": 4.7,
+      "p99": 6.6,
+      "max": 6.6,
+      "mean": 3.9
+    },
+    "templates.list": {
+      "n": 50,
+      "min": 3,
+      "p50": 3.8,
+      "p95": 4.4,
+      "p99": 5.4,
+      "max": 5.4,
+      "mean": 3.8
+    },
+    "templates.get": {
+      "n": 90,
+      "min": 2.7,
+      "p50": 3.5,
+      "p95": 4.1,
+      "p99": 5,
+      "max": 5,
+      "mean": 3.5
+    },
+    "logs.list": {
+      "n": 50,
+      "min": 5.1,
+      "p50": 5.9,
+      "p95": 7,
+      "p99": 8.7,
+      "max": 8.7,
+      "mean": 6
+    },
+    "logs.get": {
+      "n": 90,
+      "min": 3.1,
+      "p50": 5.9,
+      "p95": 8,
+      "p99": 11.4,
+      "max": 11.4,
+      "mean": 5.6
+    },
+    "children.create": {
+      "n": 40,
+      "min": 4,
+      "p50": 4.8,
+      "p95": 5.8,
+      "p99": 7.5,
+      "max": 7.5,
+      "mean": 5
+    },
+    "children.update": {
+      "n": 40,
+      "min": 3.5,
+      "p50": 4,
+      "p95": 5.1,
+      "p99": 5.4,
+      "max": 5.4,
+      "mean": 4.2
+    },
+    "children.delete": {
+      "n": 40,
+      "min": 3.5,
+      "p50": 4.6,
+      "p95": 5.7,
+      "p99": 6.1,
+      "max": 6.1,
+      "mean": 4.7
+    },
+    "templates.create": {
+      "n": 40,
+      "min": 3.9,
+      "p50": 5.1,
+      "p95": 6.1,
+      "p99": 6.5,
+      "max": 6.5,
+      "mean": 5.2
+    },
+    "templates.update": {
+      "n": 40,
+      "min": 3.2,
+      "p50": 4.2,
+      "p95": 5.1,
+      "p99": 5.2,
+      "max": 5.2,
+      "mean": 4.2
+    },
+    "templates.delete": {
+      "n": 40,
+      "min": 3,
+      "p50": 4.1,
+      "p95": 4.5,
+      "p99": 5,
+      "max": 5,
+      "mean": 4.1
+    },
+    "logs.create": {
+      "n": 40,
+      "min": 4.3,
+      "p50": 6,
+      "p95": 7.2,
+      "p99": 8,
+      "max": 8,
+      "mean": 6.1
+    },
+    "logs.delete": {
+      "n": 40,
+      "min": 3.1,
+      "p50": 4,
+      "p95": 5,
+      "p99": 5.8,
+      "max": 5.8,
+      "mean": 4.2
+    },
+    "entries.create": {
+      "n": 25,
+      "min": 7.4,
+      "p50": 8.2,
+      "p95": 9.1,
+      "p99": 9.1,
+      "max": 9.1,
+      "mean": 8.3
+    },
+    "entries.update": {
+      "n": 25,
+      "min": 8,
+      "p50": 8.8,
+      "p95": 9.4,
+      "p99": 9.5,
+      "max": 9.5,
+      "mean": 8.7
+    },
+    "entries.delete": {
+      "n": 25,
+      "min": 5.6,
+      "p50": 6.9,
+      "p95": 8,
+      "p99": 8.1,
+      "max": 8.1,
+      "mean": 7
+    }
+  },
+  "budgets": {
+    "p95Ms": 300,
+    "p99Ms": 1000,
+    "pass": true
+  }
+}

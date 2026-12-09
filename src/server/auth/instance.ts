@@ -22,6 +22,7 @@
 
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { getDatabasePool } from "../db/pool";
+import { logEvent } from "../observability/logger";
 import { baseAuthOptions } from "./base-options";
 import { emailVerificationRequired } from "./mailer";
 import {
@@ -29,13 +30,17 @@ import {
   VERIFICATION_EXPIRES_IN_SECONDS,
 } from "./base-options";
 import { sendResetEmail, sendVerificationEmail } from "./mailer";
+import { forwardLibraryLog } from "./library-log";
+import { noteAnalyticsSignupUser } from "../analytics-consent-signup";
 
 /**
  * The configured `APP_URL` as a URL, or null when absent/invalid. The
  * runtime-config layer treats a broken APP_URL as a readiness problem; this
  * helper only avoids throwing at import time.
  */
-export function appUrl(env: Record<string, string | undefined> = process.env): URL | null {
+export function appUrl(
+  env: Record<string, string | undefined> = process.env,
+): URL | null {
   const raw = env.APP_URL?.trim();
   if (!raw) {
     return null;
@@ -86,6 +91,15 @@ export function buildRuntimeAuthOptions(): BetterAuthOptions {
     ...base,
     baseURL: appUrl()?.toString() ?? "http://127.0.0.1:3000",
     trustedOrigins: trustedOrigins(),
+    // Observability (issue #33; FR-38): the library's own warn/error calls
+    // become structured `auth.library_log` lines — level and a code only.
+    // Its default logger prints human-readable text with raw error objects
+    // to the console, where a rejected mail quotes the recipient address.
+    // `warn` is the library's default, pinned so a bump cannot add chatter.
+    logger: {
+      level: "warn",
+      log: forwardLibraryLog,
+    },
     emailAndPassword: {
       ...base.emailAndPassword,
       enabled: true,
@@ -127,6 +141,28 @@ export function buildRuntimeAuthOptions(): BetterAuthOptions {
           user.email,
           `${base}/verify-email?token=${encodeURIComponent(token)}`,
         );
+        // Observability (issue #33): the event is written only after the
+        // mail was handed to SMTP — and never with the recipient address or
+        // the token.
+        logEvent("auth.verification_sent", {});
+      },
+    },
+    // Observability (issue #33): `auth.signup` is counted where a user row
+    // is actually created — the library's own post-create hook. It fires
+    // once per new account in both verification modes and never for a
+    // duplicate-email attempt, which the library answers generically
+    // without creating anything. The event carries no email, so the log
+    // cannot say whether an account exists (FR-05 non-disclosure).
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            logEvent("auth.signup", {});
+            if (typeof user?.id === "string") {
+              noteAnalyticsSignupUser(user.id);
+            }
+          },
+        },
       },
     },
     session: base.session,

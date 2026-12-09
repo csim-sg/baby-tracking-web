@@ -19,6 +19,7 @@ import {
 } from "../-auth-ui";
 
 export const Route = createFileRoute("/sign-up/")({
+  head: () => ({ meta: [{ title: "Create account — Toddlebook" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     return: typeof search.return === "string" ? search.return : undefined,
   }),
@@ -31,6 +32,7 @@ function SignUpPage() {
   const flags = Route.useLoaderData();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -43,7 +45,11 @@ function SignUpPage() {
     setMessage(null);
     setSuccess(null);
     try {
-      const result = await signUp({ data: { email, password } });
+      const result = await signUp({
+        data: flags.analyticsOptInAvailable
+          ? { email, password, analyticsOptIn }
+          : { email, password },
+      });
       if (result.ok) {
         setSuccess(result.data.message);
       } else {
@@ -65,7 +71,7 @@ function SignUpPage() {
         <>
           Already have an account?{" "}
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href={
               returnParam
                 ? `/sign-in?return=${encodeURIComponent(returnParam)}`
@@ -79,9 +85,9 @@ function SignUpPage() {
     >
       {!flags.verificationRequired && (
         <Notice tone="info">
-          This instance does not send email: accounts are created without
-          email verification, and a forgotten password can only be reset by
-          the operator's recovery command.
+          This instance does not send email: accounts are created without email
+          verification, and a forgotten password can only be reset by the
+          operator's recovery command.
         </Notice>
       )}
       <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
@@ -105,9 +111,25 @@ function SignUpPage() {
           autoComplete="new-password"
           required
         />
-        <p className="text-xs text-stone-500">
+        <p className="text-xs text-ui-ink">
           12–128 characters. Use something unique.
         </p>
+        {flags.analyticsOptInAvailable && (
+          <label className="flex min-h-11 items-start gap-3 text-sm text-stone-700">
+            <input
+              type="checkbox"
+              name="analyticsOptIn"
+              checked={analyticsOptIn}
+              onChange={(event) => setAnalyticsOptIn(event.target.checked)}
+              className="mt-1 size-4 shrink-0"
+            />
+            <span>
+              Optional: allow page-view analytics on cloud pages. Off unless you
+              check this. You can change it later in Account settings.
+              Toddlebook works the same either way.
+            </span>
+          </label>
+        )}
         {message && <Notice tone="error">{message}</Notice>}
         {success && <Notice tone="success">{success}</Notice>}
         <SubmitButton pending={pending}>Create account</SubmitButton>
@@ -115,7 +137,7 @@ function SignUpPage() {
       {success && (
         <p className="text-sm">
           <a
-            className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+            className="font-medium text-ui-green underline-offset-2 hover:underline"
             href={
               returnParam
                 ? `/sign-in?return=${encodeURIComponent(returnParam)}`

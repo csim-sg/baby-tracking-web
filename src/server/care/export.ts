@@ -47,8 +47,8 @@
  * Structural exclusions (D6): every query selects an explicit column
  * allowlist — no `select *` anywhere in this module. The `session`,
  * `account` (password hashes), `verification` (tokens), `rate_limit`,
- * `subscription`, and `stripe_event` tables are never queried. The
- * `user` table contributes only the account email, which arrives from
+ * `subscription`, `stripe_event`, and `analytics_consent` tables are never
+ * queried. The `user` table contributes only the account email, which arrives from
  * the session (the owner is ALWAYS session-derived, D8), so this module
  * performs no user-table query at all.
  *
@@ -84,12 +84,12 @@ import {
 export const EXPORT_BYTE_LIMIT = 33_554_432;
 
 /**
- * D7: the honest over-cap message — names the limit and gives a clear
- * support path WITHOUT inventing an address, URL or SLA. #40 owns replacing
- * it with the published support contact (OD-07).
+ * D7: the honest over-cap message — names the limit and the published
+ * product-support contact from `/support` (SU-01; OD-07 / issue #40).
+ * No SLA or response-time promise.
  */
 export const EXPORT_TOO_LARGE_MESSAGE =
-  "This export is larger than the 32 MB limit. Contact support to arrange a copy of your data.";
+  "This export is larger than the 32 MB limit. Contact support@antpolis.com to arrange a copy of your data.";
 
 /** The exact Export v1 document (D2). `schema_version` is always literal 1. */
 export type ExportDocument = {
@@ -335,7 +335,8 @@ export async function serializeOwnerExport(
   options: { byteLimit?: number } = {},
 ): Promise<ExportOutcome> {
   // D6: explicit column allowlists — no `select *`; the auth, rate_limit,
-  // subscription and stripe_event tables are never queried.
+  // subscription, stripe_event, and analytics_consent tables are never
+  // queried.
   const childRows = await getDb()
     .select({
       id: childProfiles.id,

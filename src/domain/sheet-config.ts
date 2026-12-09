@@ -120,6 +120,7 @@ export const DEFAULT_TEMPLATE_CONFIG: TemplateConfigV1 = {
   items: DEFAULT_ITEM_LABELS.map((label) => ({
     label,
     translation: null,
+    /* v8 ignore next -- every default label has an icon (tests/unit/sheet-config.test.ts) */
     icon: DEFAULT_ITEM_ICONS[label.toLowerCase()] ?? NO_ICON,
   })),
 };

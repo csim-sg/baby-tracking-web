@@ -161,11 +161,31 @@ export async function consumeRateLimit(
  * sharing one egress IP.
  */
 export const RATE_LIMIT_POLICIES = {
-  "sign-up": { ip: { limit: 10, windowSeconds: 60 * 10 }, identifier: { limit: 5, windowSeconds: 60 * 10 } },
-  "sign-in": { ip: { limit: 20, windowSeconds: 60 * 10 }, identifier: { limit: 8, windowSeconds: 60 * 10 } },
-  "password-reset": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
-  "verification-resend": { ip: { limit: 6, windowSeconds: 60 * 60 }, identifier: { limit: 3, windowSeconds: 60 * 60 } },
-  "password-change": { ip: { limit: 10, windowSeconds: 60 * 10 }, identifier: { limit: 5, windowSeconds: 60 * 10 } },
+  "sign-up": {
+    ip: { limit: 10, windowSeconds: 60 * 10 },
+    identifier: { limit: 5, windowSeconds: 60 * 10 },
+  },
+  "sign-in": {
+    ip: { limit: 20, windowSeconds: 60 * 10 },
+    identifier: { limit: 8, windowSeconds: 60 * 10 },
+  },
+  "password-reset": {
+    ip: { limit: 6, windowSeconds: 60 * 60 },
+    identifier: { limit: 3, windowSeconds: 60 * 60 },
+  },
+  "verification-resend": {
+    ip: { limit: 6, windowSeconds: 60 * 60 },
+    identifier: { limit: 3, windowSeconds: 60 * 60 },
+  },
+  "password-change": {
+    ip: { limit: 10, windowSeconds: 60 * 10 },
+    identifier: { limit: 5, windowSeconds: 60 * 10 },
+  },
+  /** Account deletion (issue #31; FR-10): protects password re-auth and Stripe cancel calls. */
+  "account-delete": {
+    ip: { limit: 10, windowSeconds: 60 * 10 },
+    identifier: { limit: 5, windowSeconds: 60 * 10 },
+  },
   /**
    * Entry writes (issue #26; D13 — ADR-002 §1 control 2 names entry writes
    * in the limiter mandate; SPEC §Security: "entry writes have independent
@@ -175,7 +195,37 @@ export const RATE_LIMIT_POLICIES = {
    * family sharing one egress address. No log/template policy exists: the
    * ADR does not name them (D13).
    */
-  "entry-write": { ip: { limit: 90, windowSeconds: 60 * 10 }, identifier: { limit: 30, windowSeconds: 60 * 10 } },
+  "entry-write": {
+    ip: { limit: 90, windowSeconds: 60 * 10 },
+    identifier: { limit: 30, windowSeconds: 60 * 10 },
+  },
+  /**
+   * Cloud billing mutations (issue #30; ADR-002 §1 control 2; SPEC §Security:
+   * "Sign-in, sign-up, reset, checkout creation, and entry writes have
+   * independent limits"). Independent per-IP and per-account PostgreSQL
+   * budgets for Checkout creation, Billing Portal creation, and Checkout
+   * return verification.
+   */
+  "billing-checkout": {
+    ip: { limit: 20, windowSeconds: 60 * 10 },
+    identifier: { limit: 10, windowSeconds: 60 * 10 },
+  },
+  "billing-portal": {
+    ip: { limit: 30, windowSeconds: 60 * 10 },
+    identifier: { limit: 15, windowSeconds: 60 * 10 },
+  },
+  "billing-verify": {
+    ip: { limit: 30, windowSeconds: 60 * 10 },
+    identifier: { limit: 20, windowSeconds: 60 * 10 },
+  },
+  /**
+   * Analytics consent toggles (issue #63). Independent of product use:
+   * a limited caller can still sign in, log care, export, and print.
+   */
+  "analytics-consent": {
+    ip: { limit: 20, windowSeconds: 60 * 10 },
+    identifier: { limit: 10, windowSeconds: 60 * 10 },
+  },
 } as const;
 
 export type RateLimitedAction = keyof typeof RATE_LIMIT_POLICIES;

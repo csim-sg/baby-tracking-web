@@ -15,6 +15,32 @@ npm install
 npm run dev
 ```
 
+## Tests
+
+```sh
+npm run typecheck
+npm run test:unit          # no services needed
+npm run test:integration   # needs TEST_DATABASE_URL (PostgreSQL 16)
+npm run test:coverage      # unit + integration + per-file coverage gate
+```
+
+`TEST_DATABASE_URL` must point at a **disposable** PostgreSQL 16 server
+whose role can `CREATE DATABASE` (e.g.
+`docker run -d --rm -e POSTGRES_USER=tb_itest_runner -e POSTGRES_PASSWORD=… -e POSTGRES_DB=tb_itest_db -p 127.0.0.1:55435:5432 postgres:16`).
+The integration harness migrates a fresh template database per run with
+the real `npm run migrate` and gives every test file its own clone, then
+drops them. Never point it at a shared, staging or production server. Use
+distinctive credentials: the observability tests assert that the database
+user and password never appear in migrate output, so a short user such as
+`test` collides with ordinary words.
+
+`test:integration` and `test:coverage` fail when the database is missing,
+when any test is skipped, or when no test ran. Plain `npm test` still
+skips integration files without a database. `test:coverage` enforces 100%
+branch coverage on the critical modules listed in `vitest.config.ts`
+(authorization, entitlement, validation, export, redaction) and writes the
+report to `coverage/`.
+
 ## Docker Compose
 
 Build and start the production SSR container:
@@ -31,9 +57,16 @@ docker compose down
 
 To use another host port, change the left side of `3000:3000` in `compose.yaml`.
 
+This container serves the printable sheet only. To run your own instance with
+accounts and digital care logs (the app plus PostgreSQL 16, no billing), follow
+[`SELF-HOSTING.md`](SELF-HOSTING.md) and `compose.selfhost.yaml`.
+
 ## CI and production deployment
 
 CI on pull requests and pushes to `main`/`new-main` installs dependencies,
+typechecks, runs the unit suite and the integration suite with the coverage
+gate against a `postgres:16` service container (test reports and coverage
+are uploaded as the `integration-test-reports` artifact),
 builds the app and image, and verifies the served production sheet against
 the committed parity baseline. It installs the exact Chrome for Testing
 158.0.8127.36 build used for that baseline (checksum-verified); the runner's

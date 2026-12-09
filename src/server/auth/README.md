@@ -126,16 +126,45 @@ and deletes every `session` row for the user. It is a committed script
 (`scripts/reset-password.mjs`) — NOT an HTTP surface: no route, handler, or
 server function exposes it, and it is not part of the built server output
 (`scripts/` is not copied into `.output`). Cloud operators use it only as a
-documented break-glass procedure. Image packaging of the command is issue
-#37 (ADR-002 §6).
+documented break-glass procedure. The runtime image carries it
+(`node scripts/reset-password.mjs` inside the app container, ADR-002 §6); the
+self-host procedure is in `SELF-HOSTING.md`.
 
 ## Trusted proxies and client IPs
 
-The rate limiter's per-IP budget uses the first `X-Forwarded-For` entry when
-present, otherwise the direct peer address. Deployments run behind a proxy
-that owns this header (self-host docs must state the requirement — SPEC
-§Security); a deployment that lets clients set `X-Forwarded-For` directly
-weakens the per-IP budget (the per-email budgets remain).
+The rate limiter's per-IP budget resolves the client address through the
+trusted-proxy model in `src/server/auth/client-ip.ts` (issue #34; SPEC
+§Security "Behind a proxy, forwarded client IPs are trusted only from the
+configured proxy"). `TRUST_PROXY_HOPS` (runtime environment; never a secret)
+selects the topology:
+
+- **unset or `0` (the default):** no forwarded address is trusted. The direct
+  peer address is the client and `X-Forwarded-For` is ignored. Correct for a
+  directly reached instance (the plain `compose.yaml`).
+- **`N` (1–8):** exactly N trusted proxy hops sit in front of the app. The
+  client address is the N-th `X-Forwarded-For` entry **from the right** — the
+  one the nearest trusted proxy appended. Anything a client wrote itself sits
+  further left and is ignored. When the header carries fewer entries than N
+  (a client reaching the app directly), the peer address is used instead.
+  `compose.prod.yaml` sets `1` for the Traefik-fronted production topology.
+
+Why counting from the right: before issue #34 the first entry was used
+unconditionally. A reverse proxy APPENDS the address it sees, so a client
+sending its own `X-Forwarded-For: <random>` controlled position 1 and received
+a fresh per-IP bucket per request. An invalid value never widens trust: it
+resolves to 0.
+
+Self-host operators: leave `TRUST_PROXY_HOPS` unset when the app is reached
+directly, and set it to the number of proxies in front of it when it is not.
+Setting it too HIGH for the real topology falls back to the peer address (all
+clients then share one bucket); setting it when the app is actually reachable
+directly lets a client choose its bucket. The per-email/per-account budgets
+are unaffected either way. The login-free consent-withdrawal endpoint
+(`src/server/handlers/marketing-withdraw.ts`) uses the same resolver.
+
+Evidence: `tests/unit/security-client-ip.test.ts` (the resolver and the
+`TRUST_PROXY_HOPS` parsing), `scripts/e2e/security.mjs` (a spoofed header
+does not refresh the per-IP bucket on the production build).
 
 ## Tests
 

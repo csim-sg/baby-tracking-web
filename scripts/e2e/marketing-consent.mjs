@@ -395,9 +395,9 @@ async function phaseOn() {
     );
     const homeCloud = await fetchPage("/");
     check(
-      "cloud / DOES serve GTM in the same build (flag is route-aware)",
+      "cloud / serves no GTM without analytics consent",
       homeCloud.response.status === 200 &&
-        homeCloud.body.includes("googletagmanager"),
+        !homeCloud.body.includes("googletagmanager"),
     );
     check(
       "confirm page carries no-store",

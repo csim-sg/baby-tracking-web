@@ -11,13 +11,20 @@
  * digital surface is not ready.
  *
  * NOT a server function: it has no session, no origin guard, and MUST NOT
- * inherit `guardMutation()`'s 64 KB body bound — signature verification
+ * inherit the server functions' 64 KB body bound — signature verification
  * reads the RAW body (Stripe signs the exact bytes). A modest 1 MB raw
- * bound remains as a memory/DoS guard; Stripe events are far smaller.
+ * bound remains as a memory/DoS guard; Stripe events are far smaller. Since
+ * issue #34 that bound is enforced at READ time (the raw stream is read
+ * under a hard cumulative cap; a declared over-length is rejected without
+ * reading), never after the body was buffered.
  *
- * Observability (FR-30/FR-38): nothing about the payload, email, tokens
- * or child data is ever logged — this handler performs no logging at all;
- * the durable record is the `stripe_event` row (id/type/outcome only).
+ * Observability (FR-30/FR-38; issue #33): the structured logger writes one
+ * `billing.webhook_processed` or `billing.webhook_failed` line per
+ * delivery, correlated with the request line by `request_id`. A webhook
+ * log carries the event ID, type and outcome ONLY — and the id/type only
+ * AFTER the signature verified. The payload, customer, subscription, card
+ * data and email are never logged; the durable record remains the
+ * `stripe_event` row (id/type/outcome only).
  *
  * Defense in depth: the gate middleware admits exactly this path and
  * carries the fail-closed contract; the handler re-checks readiness and
@@ -25,7 +32,12 @@
  */
 import { defineEventHandler } from "nitro/h3";
 
+import {
+  declaredContentLength,
+  readBodyWithLimit,
+} from "../body-limit";
 import { gateResponseFor } from "../digital-gate";
+import { logEvent } from "../observability/logger";
 import { getDigitalReadiness } from "../readiness";
 import { billingNow } from "../billing/billing-clock";
 import { getStripeClient } from "../billing/stripe-client";
@@ -42,6 +54,8 @@ export const WEBHOOK_JSON_HEADERS: Record<string, string> = {
   "content-type": "application/json",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "DENY",
 };
 
 /** 405: POST only. Needs no readiness, database or Stripe. */
@@ -92,6 +106,9 @@ export async function handleStripeWebhookRequest(input: {
   if (input.method !== "POST") {
     return methodNotAllowedResponse();
   }
+  // The verified event id/type, once the signature has checked out. Only
+  // from that point on may a webhook log name the event.
+  let verifiedIdentity: { event_id: string; event_type: string } | undefined;
   try {
     // Defense in depth: the same fail-closed gate the middleware applies.
     // gateResponseFor("webhook", …) answers 404 for self-host/unknown
@@ -103,6 +120,15 @@ export async function handleStripeWebhookRequest(input: {
       readiness.mode !== "cloud"
     ) {
       const { status, body } = gateResponseFor("webhook", readiness);
+      if (status === 503) {
+        // The 5xx Stripe retries: a failure the webhook-failure alert counts.
+        logEvent(
+          "billing.webhook_failed",
+          { reason: "surface_not_ready" },
+          { level: "error" },
+        );
+      }
+      // 404 (self-host, launch-disabled) is the contract, not a failure.
       return new Response(JSON.stringify(body), {
         status,
         headers: WEBHOOK_JSON_HEADERS,
@@ -114,14 +140,18 @@ export async function handleStripeWebhookRequest(input: {
       Number.isFinite(declaredLength) &&
       declaredLength > MAX_WEBHOOK_BODY_BYTES
     ) {
+      logEvent("billing.webhook_failed", { reason: "payload_too_large" });
       return payloadTooLargeResponse();
     }
     if (Buffer.byteLength(input.rawBody, "utf8") > MAX_WEBHOOK_BODY_BYTES) {
+      logEvent("billing.webhook_failed", { reason: "payload_too_large" });
       return payloadTooLargeResponse();
     }
 
     const signature = input.headers.get("stripe-signature");
     if (!signature) {
+      // Unverified input: no event id/type is trusted or logged.
+      logEvent("billing.webhook_failed", { reason: "invalid_signature" });
       return invalidSignatureResponse();
     }
 
@@ -136,15 +166,23 @@ export async function handleStripeWebhookRequest(input: {
         process.env.STRIPE_WEBHOOK_SECRET ?? "",
       ) as unknown as ParsedStripeEvent;
     } catch {
+      logEvent("billing.webhook_failed", { reason: "invalid_signature" });
       return invalidSignatureResponse();
     }
     if (typeof event?.id !== "string" || typeof event?.type !== "string") {
+      logEvent("billing.webhook_failed", { reason: "invalid_signature" });
       return invalidSignatureResponse();
     }
+    // Verified from here on: the event id/type may be logged.
+    verifiedIdentity = { event_id: event.id, event_type: event.type };
 
     // Durable, idempotent processing; duplicates ack 2xx without
     // reprocessing (TR-07). A transient database failure throws → 503.
     const result = await processStripeEvent(event, { now: billingNow() });
+    logEvent("billing.webhook_processed", {
+      ...verifiedIdentity,
+      outcome: result.kind === "duplicate" ? "duplicate" : result.outcome,
+    });
     return new Response(
       JSON.stringify({
         received: true,
@@ -154,14 +192,51 @@ export async function handleStripeWebhookRequest(input: {
     );
   } catch {
     // Transient (database/Stripe) failure: 5xx so Stripe retries (FR-30).
+    logEvent(
+      "billing.webhook_failed",
+      { reason: "transient_failure", ...verifiedIdentity },
+      { level: "error" },
+    );
     return retryableFailureResponse();
   }
 }
 
-export default defineEventHandler(async (event) =>
-  handleStripeWebhookRequest({
-    method: event.req.method ?? "GET",
-    headers: event.req.headers,
-    rawBody: await event.req.text(),
-  }),
-);
+export default defineEventHandler(async (event) => {
+  const method = event.req.method ?? "GET";
+  const headers = event.req.headers;
+  // Gate BEFORE reading the body (issue #34): a non-POST (405) and every
+  // non-serving state — self-host/unknown mode, launch-disabled, digital
+  // dependencies down — answer without consuming a byte, so the endpoint
+  // keeps its 404/503 contract whatever the caller sends.
+  const readiness = await getDigitalReadiness();
+  if (
+    method !== "POST" ||
+    !readiness.ready ||
+    readiness.launchDisabled ||
+    readiness.mode !== "cloud"
+  ) {
+    return handleStripeWebhookRequest({ method, headers, rawBody: "" });
+  }
+  // TR-12 bound at READ time: a declared length over the guard is rejected
+  // without reading; the raw stream is then read under a hard cumulative
+  // cap, so a chunked or under-declared body cannot be buffered wholesale
+  // before the handler's own check (the previous `event.req.text()` read
+  // everything first). Both refusals answer before the request core runs,
+  // so each writes the SAME failure event the core writes for its own
+  // 413 (issue #33): an over-cap delivery still counts for the
+  // webhook-failure alert.
+  if (declaredContentLength(headers) > MAX_WEBHOOK_BODY_BYTES) {
+    logEvent("billing.webhook_failed", { reason: "payload_too_large" });
+    return payloadTooLargeResponse();
+  }
+  const read = await readBodyWithLimit(event.req.body, MAX_WEBHOOK_BODY_BYTES);
+  if (!read.ok) {
+    logEvent("billing.webhook_failed", { reason: "payload_too_large" });
+    return payloadTooLargeResponse();
+  }
+  return handleStripeWebhookRequest({
+    method,
+    headers,
+    rawBody: new TextDecoder().decode(read.bytes),
+  });
+});

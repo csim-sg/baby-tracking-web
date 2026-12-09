@@ -23,6 +23,7 @@ import type { SessionView } from "../../server/auth/fns";
 export type AppRouteContext = {
   session: NonNullable<SessionView>;
   verificationRequired: boolean;
+  billingEnabled: boolean;
 };
 
 export const Route = createFileRoute("/app")({
@@ -56,63 +57,104 @@ export const Route = createFileRoute("/app")({
     return {
       session: gate.session,
       verificationRequired: gate.verificationRequired,
+      billingEnabled: gate.billingEnabled,
     } satisfies AppRouteContext;
   },
   component: AppShell,
 });
 
+const NAV_LINK_CLASS =
+  "inline-flex min-h-11 min-w-11 items-center justify-center rounded px-1 font-medium text-ui-green underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-green";
+
 function AppShell() {
-  const { session } = Route.useRouteContext();
+  const { session, billingEnabled } = Route.useRouteContext();
   return (
     <div className="min-h-screen bg-stone-50">
-      <header className="border-b border-[--color-line] bg-white">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-10 focus:rounded-lg focus:bg-white focus:px-4 focus:py-3 focus:text-sm focus:font-semibold focus:text-ui-green focus:shadow"
+      >
+        Skip to main content
+      </a>
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2">
           <a
             href="/app"
-            className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+            className="inline-flex min-h-11 items-center font-display text-lg font-extrabold text-stone-900"
           >
             Toddlebook
           </a>
-          <nav aria-label="App" className="flex items-center gap-4 text-sm">
-            <a
-              href="/app"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
-            >
+          <nav
+            aria-label="App"
+            className="flex flex-wrap items-center gap-x-3 text-sm"
+          >
+            <a href="/app" className={NAV_LINK_CLASS}>
               Dashboard
             </a>
-            <a
-              href="/app/logs"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
-            >
+            <a href="/app/logs" className={NAV_LINK_CLASS}>
               Logs
             </a>
-            <a
-              href="/app/templates"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
-            >
+            <a href="/app/templates" className={NAV_LINK_CLASS}>
               Templates
             </a>
-            <a
-              href="/app/settings"
-              className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
-            >
+            {billingEnabled && (
+              <a href="/app/billing" className={NAV_LINK_CLASS}>
+                Billing
+              </a>
+            )}
+            <a href="/app/settings" className={NAV_LINK_CLASS}>
               Settings
             </a>
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-3xl px-4 py-8 focus:outline-none"
+      >
         <Outlet />
       </main>
-      <footer className="mx-auto max-w-3xl px-4 pb-10 text-xs text-[--color-label-ink]">
-        Signed in as {session.user.email}
-        {" · "}
-        <a
-          href="/"
-          className="font-medium text-[--color-control-green] underline-offset-2 hover:underline"
+      <footer className="mx-auto max-w-3xl px-4 pb-10 text-xs text-ui-ink">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="break-all">Signed in as {session.user.email}</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Free printable sheet
+          </a>
+        </div>
+        <nav
+          aria-label="Policies and support"
+          className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"
         >
-          Free printable sheet
-        </a>
+          <a
+            href="/pricing"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Pricing
+          </a>
+          <a
+            href="/privacy"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Privacy
+          </a>
+          <a
+            href="/terms"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Terms
+          </a>
+          <a
+            href="/support"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            Support
+          </a>
+        </nav>
       </footer>
     </div>
   );

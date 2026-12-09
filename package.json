@@ -9,10 +9,15 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" vite.config.ts index.html package.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "node scripts/test/gated-run.mjs --project integration",
+    "test:coverage": "node scripts/test/gated-run.mjs --project unit --project integration --coverage",
     "migrate": "node --experimental-strip-types scripts/migrate.mjs",
     "reset-password": "node --experimental-strip-types scripts/reset-password.mjs",
+    "purge-locked-accounts": "node --experimental-strip-types scripts/purge-locked-accounts.mjs",
     "parity:capture": "node scripts/parity/capture.mjs",
-    "parity:verify": "node scripts/parity/verify.mjs"
+    "parity:verify": "node scripts/parity/verify.mjs",
+    "acceptance": "node scripts/acceptance/run.mjs"
   },
   "dependencies": {
     "@better-auth/core": "1.7.28",
@@ -36,6 +41,8 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "^4.14.1",
     "playwright-core": "1.65.1",
     "prettier": "^3.10.1",
     "tailwindcss": "4.3.5",

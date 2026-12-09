@@ -21,11 +21,12 @@ export const Route = createRootRoute({
   }),
 });
 
-// GTM renders on cloud public pages and `/app/*` (founder #63); auth, API,
-// and self-host never load it. The flag is computed server-side by
-// getPublicRenderFlags from the ROUTE's pathname — no environment value
-// reaches the client. No digital/DB/auth/billing module is imported here
-// (the import-boundary test pins that).
+// GTM renders on cloud public pages and `/app/*` only when analytics
+// consent was granted (founder #63). Auth, API, self-host, and a missing
+// consent cookie never load it. The flag is computed server-side by
+// getPublicRenderFlags — no environment value reaches the client. No
+// digital/DB/auth module is imported here (the import-boundary test pins
+// that).
 function RootComponent() {
   const { gtmEnabled } = Route.useLoaderData();
   return (

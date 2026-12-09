@@ -268,10 +268,10 @@ async function run() {
   {
     const { response, body, contentType } = await fetchRoute("/");
     check(
-      "/ stays 200 HTML with GTM on cloud (AC-01 untouched)",
+      "/ stays 200 HTML and loads no GTM without analytics consent",
       response.status === 200 &&
         contentType.includes("text/html") &&
-        body.includes("googletagmanager.com"),
+        !body.includes("googletagmanager.com"),
       `status ${response.status} type ${contentType}`,
     );
     const health = await fetchRoute("/healthz");

@@ -29,6 +29,10 @@ import {
   changePassword,
 } from "../../server/auth/fns";
 import {
+  getAnalyticsConsent,
+  setAnalyticsConsent,
+} from "../../server/analytics-consent-fns";
+import {
   getMarketingSettings,
   grantMarketingConsent,
 } from "../../server/marketing/settings-fns";
@@ -48,13 +52,14 @@ export const Route = createFileRoute("/app/settings")({
     // store read, and the marketing section below is not rendered at all
     // (ADR-003 acceptance condition 2: inert before activation).
     const marketing = await getMarketingSettings();
-    return { gate, deleteContext, marketing };
+    const analytics = await getAnalyticsConsent();
+    return { gate, deleteContext, marketing, analytics };
   },
   component: SettingsPage,
 });
 
 function SettingsPage() {
-  const { gate, deleteContext, marketing } = Route.useLoaderData();
+  const { gate, deleteContext, marketing, analytics } = Route.useLoaderData();
   const session = gate.kind === "ok" ? gate.session : null;
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -283,6 +288,8 @@ function SettingsPage() {
         </nav>
       </section>
 
+      {analytics.enabled && <AnalyticsConsentSection analytics={analytics} />}
+
       {marketing.enabled && <MarketingConsentSection marketing={marketing} />}
 
       <section
@@ -441,6 +448,83 @@ function DeleteAccountSection({ context }: { context: AccountDeleteContext }) {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+/**
+ * Optional page-view analytics (issue #63). Cloud only. Unchecked until the
+ * account has granted consent. Changing it never blocks the rest of
+ * settings: a failed save shows an error and leaves the account usable.
+ */
+function AnalyticsConsentSection({
+  analytics,
+}: {
+  analytics: Extract<
+    Awaited<ReturnType<typeof getAnalyticsConsent>>,
+    { enabled: true }
+  >;
+}) {
+  const [granted, setGranted] = useState(analytics.granted);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onToggle(next: boolean) {
+    setPending(true);
+    setError(null);
+    setGranted(next);
+    try {
+      const result = await setAnalyticsConsent({ data: { granted: next } });
+      if (result.ok) {
+        window.location.assign("/app/settings");
+        return;
+      }
+      setGranted(analytics.granted);
+      setError(result.error.message);
+    } catch (caught) {
+      setGranted(analytics.granted);
+      setError(envelopeMessage(caught, "Could not save your choice."));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="analytics-heading"
+      className="flex flex-col gap-3"
+    >
+      <h2
+        id="analytics-heading"
+        className="font-[family-name:var(--font-display)] text-lg font-extrabold text-stone-900"
+      >
+        Page-view analytics
+      </h2>
+      <p className="text-sm text-stone-600">
+        Optional. When checked, cloud pages may load Google Analytics to count
+        page views. Unchecking stops that. Toddlebook stays fully usable either
+        way, including this page.
+      </p>
+      {analytics.unavailable && (
+        <Notice tone="error">
+          Analytics preferences are temporarily unavailable. You can keep using
+          Toddlebook and try again later.
+        </Notice>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      <label className="flex min-h-11 items-start gap-3 text-sm text-stone-800">
+        <input
+          type="checkbox"
+          name="analyticsConsent"
+          checked={granted}
+          disabled={pending || analytics.unavailable}
+          onChange={(event) => {
+            void onToggle(event.target.checked);
+          }}
+          className="mt-1 size-4 shrink-0"
+        />
+        <span>Allow page-view analytics</span>
+      </label>
     </section>
   );
 }

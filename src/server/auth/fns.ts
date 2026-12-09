@@ -67,6 +67,15 @@ import { logEvent } from "../observability/logger";
 import { changePasswordAndRevokeAll } from "./password-change";
 import { normalizeEmail, looksLikeEmail } from "./email";
 import { readRuntimeConfig } from "../runtime-config";
+import {
+  rememberAnalyticsConsentForUser,
+  syncAnalyticsConsentCookieForUser,
+  appendAnalyticsConsentCookie,
+} from "../analytics-consent";
+import {
+  runSignupAnalyticsContext,
+  signupAnalyticsCreatedUserId,
+} from "../analytics-consent-signup";
 
 export type SessionView = {
   user: { id: string; email: string; emailVerified: boolean };
@@ -93,7 +102,9 @@ function payloadGate(
   allowed: readonly string[],
 ): Envelope<never> | null {
   const rejection = payloadRejection(data, allowed);
-  return rejection ? validationError({ [rejection.field]: rejection.problem }) : null;
+  return rejection
+    ? validationError({ [rejection.field]: rejection.problem })
+    : null;
 }
 
 /**
@@ -117,6 +128,32 @@ function authErrorEnvelope(
 function requestHeaders(): Headers {
   const request = getRequest();
   return new Headers(request?.headers ?? {});
+}
+
+function userIdFromAuthOutcome(outcome: unknown): string | null {
+  if (!outcome || typeof outcome !== "object") {
+    return null;
+  }
+  const record = outcome as {
+    response?: { user?: { id?: unknown } };
+    user?: { id?: unknown };
+  };
+  const id = record.response?.user?.id ?? record.user?.id;
+  return typeof id === "string" && id.length > 0 && id.length <= 256
+    ? id
+    : null;
+}
+
+async function syncAnalyticsCookieForOutcome(outcome: unknown): Promise<void> {
+  const userId = userIdFromAuthOutcome(outcome);
+  if (!userId) {
+    return;
+  }
+  try {
+    await syncAnalyticsConsentCookieForUser(userId);
+  } catch {
+    appendAnalyticsConsentCookie(false);
+  }
 }
 
 /** Applies Set-Cookie values whether the endpoint returned headers or a Response. */
@@ -159,21 +196,32 @@ async function readSession(): Promise<SessionView> {
 
 /** The current session view, or null. Server-side only (DB-backed). */
 export const getSession = createServerFn({ method: "GET" }).handler(
-  withErrorBoundaryOr(async (): Promise<SessionView> => readSession(), () => null),
+  withErrorBoundaryOr(
+    async (): Promise<SessionView> => readSession(),
+    () => null,
+  ),
 );
 
 /** Derived auth capabilities for pages (booleans only — never env values). */
 export type AuthFlags = {
   verificationRequired: boolean;
+  /** Cloud only. Self-host and an unknown mode never offer the checkbox. */
+  analyticsOptInAvailable: boolean;
 };
+
+function analyticsOptInAvailable(): boolean {
+  const config = readRuntimeConfig();
+  return config.mode.known && config.mode.value === "cloud";
+}
 
 export const getAuthFlags = createServerFn({ method: "GET" }).handler(
   withErrorBoundaryOr(
     async (): Promise<AuthFlags> => ({
       verificationRequired: emailVerificationCurrentlyRequired(),
+      analyticsOptInAvailable: analyticsOptInAvailable(),
     }),
     // Fail closed: the stricter answer if the flag itself cannot be read.
-    () => ({ verificationRequired: true }),
+    () => ({ verificationRequired: true, analyticsOptInAvailable: false }),
   ),
 );
 
@@ -252,70 +300,94 @@ export type SignUpResult = Envelope<{
  * uniform per mode (non-disclosure, F7/C08).
  */
 export const signUp = createServerFn({ method: "POST" })
-  .validator((d: unknown) => d as { email?: string; password?: string })
-  .handler(withErrorBoundary(async ({ data }): Promise<SignUpResult> => {
-    await guardMutation();
-    const gate = payloadGate(data, ["email", "password"]);
-    if (gate) {
-      return gate;
-    }
-    const email = normalizeInputEmail(data.email);
-    const password = typeof data.password === "string" ? data.password : "";
-    const fields: Record<string, string> = {};
-    if (!looksLikeEmail(email)) {
-      fields.email = "Enter a valid email address.";
-    }
-    if (password.length < 12 || password.length > 128) {
-      fields.password = "Password must be 12–128 characters.";
-    }
-    if (Object.keys(fields).length > 0) {
-      return validationError(fields);
-    }
-    await enforceRateLimits("sign-up", email);
+  .validator(
+    (d: unknown) =>
+      d as { email?: string; password?: string; analyticsOptIn?: boolean },
+  )
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<SignUpResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["email", "password", "analyticsOptIn"]);
+      if (gate) {
+        return gate;
+      }
+      const email = normalizeInputEmail(data.email);
+      const password = typeof data.password === "string" ? data.password : "";
+      const fields: Record<string, string> = {};
+      if (!looksLikeEmail(email)) {
+        fields.email = "Enter a valid email address.";
+      }
+      if (password.length < 12 || password.length > 128) {
+        fields.password = "Password must be 12–128 characters.";
+      }
+      if (Object.keys(fields).length > 0) {
+        return validationError(fields);
+      }
+      await enforceRateLimits("sign-up", email);
 
-    const auth = getAuthInstance();
-    try {
-      const outcome = await auth.api.signUpEmail({
-        body: { email, password, name: "" },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      cookiesFromOutcome(outcome);
-      const verificationRequired = emailVerificationCurrentlyRequired();
-      return {
-        ok: true,
-        data: {
-          message: verificationRequired
-            ? "Check your inbox to verify your email, then sign in."
-            : "Your account is ready — sign in to continue.",
-        },
-      };
-    } catch (error) {
-      const e = error as {
-        status?: string | number;
-        code?: string;
-        body?: { code?: string };
-      };
-      // F7: with verification required, duplicates already return a generic
-      // ok response; any USER_ALREADY_EXISTS arriving here (no-verification
-      // mode) maps to the SAME generic shape a new account gets. The
-      // library's own message names the existence — never surfaced.
-      const code = e.code ?? e.body?.code ?? "";
-      if (code.includes("USER_ALREADY_EXISTS")) {
+      const auth = getAuthInstance();
+      const optedIn = analyticsOptInAvailable() && data.analyticsOptIn === true;
+      try {
+        let outcome: unknown;
+        await runSignupAnalyticsContext(optedIn, async () => {
+          outcome = await auth.api.signUpEmail({
+            body: { email, password, name: "" },
+            headers: requestHeaders(),
+            returnHeaders: true,
+          });
+          cookiesFromOutcome(outcome);
+          // The create hook is the precise "a new row exists" signal. If
+          // that mark is empty, fall back to the response user id. A real
+          // create returns the new row. A verification-mode duplicate
+          // returns a synthetic id that is not in `user`; the consent
+          // insert's foreign key rejects it, so the existing account is
+          // left unchanged. A store failure must not fail account creation
+          // or change the generic response — analytics simply stays off.
+          const createdUserId =
+            signupAnalyticsCreatedUserId() ??
+            (optedIn ? userIdFromAuthOutcome(outcome) : null);
+          if (createdUserId) {
+            await rememberAnalyticsConsentForUser(createdUserId, true).catch(
+              () => undefined,
+            );
+          }
+        });
+        const verificationRequired = emailVerificationCurrentlyRequired();
         return {
           ok: true,
-          data: { message: "Your account is ready — sign in to continue." },
+          data: {
+            message: verificationRequired
+              ? "Check your inbox to verify your email, then sign in."
+              : "Your account is ready — sign in to continue.",
+          },
         };
+      } catch (error) {
+        const e = error as {
+          status?: string | number;
+          code?: string;
+          body?: { code?: string };
+        };
+        // F7: with verification required, duplicates already return a generic
+        // ok response; any USER_ALREADY_EXISTS arriving here (no-verification
+        // mode) maps to the SAME generic shape a new account gets. The
+        // library's own message names the existence — never surfaced.
+        const code = e.code ?? e.body?.code ?? "";
+        if (code.includes("USER_ALREADY_EXISTS")) {
+          return {
+            ok: true,
+            data: { message: "Your account is ready — sign in to continue." },
+          };
+        }
+        if (typeof e.status === "string" || typeof e.status === "number") {
+          return authErrorEnvelope(
+            typeof e.status === "string" ? e.status : undefined,
+            "Sign-up failed. Try again.",
+          );
+        }
+        return genericError();
       }
-      if (typeof e.status === "string" || typeof e.status === "number") {
-        return authErrorEnvelope(
-          typeof e.status === "string" ? e.status : undefined,
-          "Sign-up failed. Try again.",
-        );
-      }
-      return genericError();
-    }
-  }));
+    }),
+  );
 
 export type SignInResult = Envelope<{ email: string }>;
 
@@ -330,66 +402,73 @@ export type SignInResult = Envelope<{ email: string }>;
  */
 export const signIn = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string; password?: string })
-  .handler(withErrorBoundary(async ({ data }): Promise<SignInResult> => {
-    await guardMutation();
-    const gate = payloadGate(data, ["email", "password"]);
-    if (gate) {
-      return gate;
-    }
-    const email = normalizeInputEmail(data.email);
-    const password = typeof data.password === "string" ? data.password : "";
-    const fields: Record<string, string> = {};
-    if (!looksLikeEmail(email)) {
-      fields.email = "Enter a valid email address.";
-    }
-    if (password.length === 0) {
-      fields.password = "Enter your password.";
-    }
-    if (Object.keys(fields).length > 0) {
-      return validationError(fields);
-    }
-    await enforceRateLimits("sign-in", email).catch((error: unknown) => {
-      // The limiter's 429 is a failed sign-in. It is also what the limiter
-      // answers when its store errors (fail closed) — the same envelope, so
-      // not a separate reason here; a failing store shows up as a failed
-      // `database` check in `readiness.changed`.
-      logEvent("auth.signin_failed", { reason: "rate_limited" });
-      throw error;
-    });
-
-    // Locked/non-paying refusal (before the library mints a session).
-    const { signInAllowedForEmail } = await import("../billing/entitlement");
-    if (!(await signInAllowedForEmail(email))) {
-      logEvent("entitlement.denied", { surface: "sign_in", access: "locked" });
-      // The SAME uniform reason an unknown email or wrong password gets:
-      // the auth log line never says the account exists or is locked —
-      // only the correlated entitlement event does.
-      logEvent("auth.signin_failed", { reason: "invalid_credentials" });
-      return authErrorEnvelope("UNAUTHORIZED", "Sign-in failed. Try again.");
-    }
-
-    const auth = getAuthInstance();
-    try {
-      const outcome = await auth.api.signInEmail({
-        body: { email, password },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      cookiesFromOutcome(outcome);
-      return { ok: true, data: { email } };
-    } catch (error) {
-      const e = error as { status?: string | number; code?: string };
-      if (typeof e.status === "string" || typeof e.status === "number") {
-        const statusName = typeof e.status === "string" ? e.status : undefined;
-        logEvent("auth.signin_failed", {
-          reason: classifyAuthFailure(statusName),
-        });
-        return authErrorEnvelope(statusName, "Sign-in failed. Try again.");
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<SignInResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["email", "password"]);
+      if (gate) {
+        return gate;
       }
-      logEvent("auth.signin_failed", { reason: "error" });
-      return genericError();
-    }
-  }));
+      const email = normalizeInputEmail(data.email);
+      const password = typeof data.password === "string" ? data.password : "";
+      const fields: Record<string, string> = {};
+      if (!looksLikeEmail(email)) {
+        fields.email = "Enter a valid email address.";
+      }
+      if (password.length === 0) {
+        fields.password = "Enter your password.";
+      }
+      if (Object.keys(fields).length > 0) {
+        return validationError(fields);
+      }
+      await enforceRateLimits("sign-in", email).catch((error: unknown) => {
+        // The limiter's 429 is a failed sign-in. It is also what the limiter
+        // answers when its store errors (fail closed) — the same envelope, so
+        // not a separate reason here; a failing store shows up as a failed
+        // `database` check in `readiness.changed`.
+        logEvent("auth.signin_failed", { reason: "rate_limited" });
+        throw error;
+      });
+
+      // Locked/non-paying refusal (before the library mints a session).
+      const { signInAllowedForEmail } = await import("../billing/entitlement");
+      if (!(await signInAllowedForEmail(email))) {
+        logEvent("entitlement.denied", {
+          surface: "sign_in",
+          access: "locked",
+        });
+        // The SAME uniform reason an unknown email or wrong password gets:
+        // the auth log line never says the account exists or is locked —
+        // only the correlated entitlement event does.
+        logEvent("auth.signin_failed", { reason: "invalid_credentials" });
+        return authErrorEnvelope("UNAUTHORIZED", "Sign-in failed. Try again.");
+      }
+
+      const auth = getAuthInstance();
+      try {
+        const outcome = await auth.api.signInEmail({
+          body: { email, password },
+          headers: requestHeaders(),
+          returnHeaders: true,
+        });
+        cookiesFromOutcome(outcome);
+        await syncAnalyticsCookieForOutcome(outcome);
+        return { ok: true, data: { email } };
+      } catch (error) {
+        const e = error as { status?: string | number; code?: string };
+        if (typeof e.status === "string" || typeof e.status === "number") {
+          const statusName =
+            typeof e.status === "string" ? e.status : undefined;
+          logEvent("auth.signin_failed", {
+            reason: classifyAuthFailure(statusName),
+          });
+          return authErrorEnvelope(statusName, "Sign-in failed. Try again.");
+        }
+        logEvent("auth.signin_failed", { reason: "error" });
+        return genericError();
+      }
+    }),
+  );
 
 export type SignOutResult = Envelope<{ signedOut: boolean }>;
 
@@ -404,6 +483,7 @@ export const signOut = createServerFn({ method: "POST" }).handler(
         returnHeaders: true,
       });
       cookiesFromOutcome(outcome);
+      appendAnalyticsConsentCookie(false);
       return { ok: true, data: { signedOut: true } };
     } catch {
       return genericError();
@@ -424,6 +504,7 @@ export const signOutAll = createServerFn({ method: "POST" }).handler(
         returnHeaders: true,
       });
       cookiesFromOutcome(outcome);
+      appendAnalyticsConsentCookie(false);
       return { ok: true, data: { revoked: true } };
     } catch {
       return genericError();
@@ -444,50 +525,52 @@ export type ForgotPasswordResult = Envelope<{
  */
 export const forgotPassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { email?: string })
-  .handler(withErrorBoundary(async ({ data }): Promise<ForgotPasswordResult> => {
-    await guardMutation();
-    const gate = payloadGate(data, ["email"]);
-    if (gate) {
-      return gate;
-    }
-    const email = normalizeInputEmail(data.email);
-    if (!looksLikeEmail(email)) {
-      return validationError({ email: "Enter a valid email address." });
-    }
-    await enforceRateLimits("password-reset", email);
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<ForgotPasswordResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["email"]);
+      if (gate) {
+        return gate;
+      }
+      const email = normalizeInputEmail(data.email);
+      if (!looksLikeEmail(email)) {
+        return validationError({ email: "Enter a valid email address." });
+      }
+      await enforceRateLimits("password-reset", email);
 
-    const smtpConfigured = emailVerificationCurrentlyRequired();
-    if (!smtpConfigured) {
+      const smtpConfigured = emailVerificationCurrentlyRequired();
+      if (!smtpConfigured) {
+        return {
+          ok: true,
+          data: {
+            message:
+              "This instance does not send email. If the account exists, its password can only be reset by the operator's recovery command.",
+          },
+        };
+      }
+      const auth = getAuthInstance();
+      try {
+        const base = appUrl()?.origin ?? "";
+        await auth.api.requestPasswordReset({
+          body: {
+            email,
+            redirectTo: `${base}/reset-password`,
+          },
+          headers: requestHeaders(),
+          returnHeaders: true,
+        });
+      } catch {
+        // Swallowed: the generic response below never confirms existence.
+      }
       return {
         ok: true,
         data: {
           message:
-            "This instance does not send email. If the account exists, its password can only be reset by the operator's recovery command.",
+            "If an account exists for that email, a reset link has been sent. The link works once and expires in 60 minutes.",
         },
       };
-    }
-    const auth = getAuthInstance();
-    try {
-      const base = appUrl()?.origin ?? "";
-      await auth.api.requestPasswordReset({
-        body: {
-          email,
-          redirectTo: `${base}/reset-password`,
-        },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-    } catch {
-      // Swallowed: the generic response below never confirms existence.
-    }
-    return {
-      ok: true,
-      data: {
-        message:
-          "If an account exists for that email, a reset link has been sent. The link works once and expires in 60 minutes.",
-      },
-    };
-  }));
+    }),
+  );
 
 export type ResetPasswordResult = Envelope<{ reset: boolean }>;
 
@@ -504,50 +587,52 @@ export type ResetPasswordResult = Envelope<{ reset: boolean }>;
  */
 export const resetPassword = createServerFn({ method: "POST" })
   .validator((d: unknown) => d as { token?: string; newPassword?: string })
-  .handler(withErrorBoundary(async ({ data }): Promise<ResetPasswordResult> => {
-    await guardMutation();
-    const gate = payloadGate(data, ["token", "newPassword"]);
-    if (gate) {
-      return gate;
-    }
-    const token = typeof data.token === "string" ? data.token : "";
-    const newPassword =
-      typeof data.newPassword === "string" ? data.newPassword : "";
-    const fields: Record<string, string> = {};
-    if (token.trim() === "") {
-      fields.token = "This reset link is missing its token.";
-    }
-    if (newPassword.length < 12 || newPassword.length > 128) {
-      fields.newPassword = "Password must be 12–128 characters.";
-    }
-    if (Object.keys(fields).length > 0) {
-      return validationError(fields);
-    }
-
-    const auth = getAuthInstance();
-    try {
-      const outcome = await auth.api.resetPassword({
-        body: { newPassword, token },
-        headers: requestHeaders(),
-        returnHeaders: true,
-      });
-      cookiesFromOutcome(outcome);
-      logEvent("auth.reset_completed", {});
-      return { ok: true, data: { reset: true } };
-    } catch (error) {
-      const e = error as { status?: string | number; code?: string };
-      if (e.code === "INVALID_TOKEN" || e.status === "BAD_REQUEST") {
-        return {
-          ok: false,
-          error: {
-            code: "VALIDATION",
-            message: "This reset link is invalid or has expired.",
-          },
-        };
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<ResetPasswordResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["token", "newPassword"]);
+      if (gate) {
+        return gate;
       }
-      return genericError();
-    }
-  }));
+      const token = typeof data.token === "string" ? data.token : "";
+      const newPassword =
+        typeof data.newPassword === "string" ? data.newPassword : "";
+      const fields: Record<string, string> = {};
+      if (token.trim() === "") {
+        fields.token = "This reset link is missing its token.";
+      }
+      if (newPassword.length < 12 || newPassword.length > 128) {
+        fields.newPassword = "Password must be 12–128 characters.";
+      }
+      if (Object.keys(fields).length > 0) {
+        return validationError(fields);
+      }
+
+      const auth = getAuthInstance();
+      try {
+        const outcome = await auth.api.resetPassword({
+          body: { newPassword, token },
+          headers: requestHeaders(),
+          returnHeaders: true,
+        });
+        cookiesFromOutcome(outcome);
+        logEvent("auth.reset_completed", {});
+        return { ok: true, data: { reset: true } };
+      } catch (error) {
+        const e = error as { status?: string | number; code?: string };
+        if (e.code === "INVALID_TOKEN" || e.status === "BAD_REQUEST") {
+          return {
+            ok: false,
+            error: {
+              code: "VALIDATION",
+              message: "This reset link is invalid or has expired.",
+            },
+          };
+        }
+        return genericError();
+      }
+    }),
+  );
 
 export type ChangePasswordResult = Envelope<{ changed: boolean }>;
 
@@ -565,60 +650,62 @@ export const changePassword = createServerFn({ method: "POST" })
   .validator(
     (d: unknown) => d as { currentPassword?: string; newPassword?: string },
   )
-  .handler(withErrorBoundary(async ({ data }): Promise<ChangePasswordResult> => {
-    await guardMutation();
-    const gate = payloadGate(data, ["currentPassword", "newPassword"]);
-    if (gate) {
-      return gate;
-    }
-    const currentPassword =
-      typeof data.currentPassword === "string" ? data.currentPassword : "";
-    const newPassword =
-      typeof data.newPassword === "string" ? data.newPassword : "";
-    const fields: Record<string, string> = {};
-    if (currentPassword.length === 0) {
-      fields.currentPassword = "Enter your current password.";
-    }
-    if (newPassword.length < 12 || newPassword.length > 128) {
-      fields.newPassword = "Password must be 12–128 characters.";
-    }
-    if (Object.keys(fields).length > 0) {
-      return validationError(fields);
-    }
-    const session = await readSession();
-    if (!session) {
-      return {
-        ok: false,
-        error: { code: "UNAUTHENTICATED", message: "Sign in first." },
-      };
-    }
-    await enforceRateLimits("password-change", session.user.email);
+  .handler(
+    withErrorBoundary(async ({ data }): Promise<ChangePasswordResult> => {
+      await guardMutation();
+      const gate = payloadGate(data, ["currentPassword", "newPassword"]);
+      if (gate) {
+        return gate;
+      }
+      const currentPassword =
+        typeof data.currentPassword === "string" ? data.currentPassword : "";
+      const newPassword =
+        typeof data.newPassword === "string" ? data.newPassword : "";
+      const fields: Record<string, string> = {};
+      if (currentPassword.length === 0) {
+        fields.currentPassword = "Enter your current password.";
+      }
+      if (newPassword.length < 12 || newPassword.length > 128) {
+        fields.newPassword = "Password must be 12–128 characters.";
+      }
+      if (Object.keys(fields).length > 0) {
+        return validationError(fields);
+      }
+      const session = await readSession();
+      if (!session) {
+        return {
+          ok: false,
+          error: { code: "UNAUTHENTICATED", message: "Sign in first." },
+        };
+      }
+      await enforceRateLimits("password-change", session.user.email);
 
-    try {
-      // Clearing cookies are applied only after the transaction committed.
-      const { clearingSetCookies } = await changePasswordAndRevokeAll(
-        currentPassword,
-        newPassword,
-        requestHeaders(),
-      );
-      for (const cookie of clearingSetCookies) {
-        setResponseHeader("Set-Cookie", cookie);
+      try {
+        // Clearing cookies are applied only after the transaction committed.
+        const { clearingSetCookies } = await changePasswordAndRevokeAll(
+          currentPassword,
+          newPassword,
+          requestHeaders(),
+        );
+        for (const cookie of clearingSetCookies) {
+          setResponseHeader("Set-Cookie", cookie);
+        }
+        return { ok: true, data: { changed: true } };
+      } catch (error) {
+        const e = error as { status?: string | number; code?: string };
+        if (
+          e.code === "INVALID_PASSWORD" ||
+          e.code === "INVALID_EMAIL_OR_PASSWORD" ||
+          e.status === "UNAUTHORIZED"
+        ) {
+          return validationError({
+            currentPassword: "Current password is incorrect.",
+          });
+        }
+        return genericError();
       }
-      return { ok: true, data: { changed: true } };
-    } catch (error) {
-      const e = error as { status?: string | number; code?: string };
-      if (
-        e.code === "INVALID_PASSWORD" ||
-        e.code === "INVALID_EMAIL_OR_PASSWORD" ||
-        e.status === "UNAUTHORIZED"
-      ) {
-        return validationError({
-          currentPassword: "Current password is incorrect.",
-        });
-      }
-      return genericError();
-    }
-  }));
+    }),
+  );
 
 export type VerifyEmailResult = Envelope<{ verified: boolean }>;
 
@@ -645,6 +732,7 @@ export const verifyEmailToken = createServerFn({ method: "POST" })
         });
         // autoSignInAfterVerification issues the session cookie here.
         cookiesFromOutcome(outcome);
+        await syncAnalyticsCookieForOutcome(outcome);
         return { ok: true, data: { verified: true } };
       } catch (error) {
         const e = error as { status?: string | number; code?: string };

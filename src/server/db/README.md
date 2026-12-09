@@ -60,8 +60,9 @@ canonical models and ownership.
   - **NOT in `REQUIRED_SCHEMA_TABLES`** (ADR-003 acceptance condition 1):
     readiness gates auth, care logging and billing; an unavailable optional
     marketing table must fail the marketing surface closed, never the
-    digital surface. The "exactly N tables" integration assertion counts
-    them (13 tables), the readiness probe does not.
+    digital surface. The integration assertion counts every public base
+    table (14 after `analytics_consent`, issue #63). The readiness probe
+    does not count these marketing tables.
   - **Excluded from the FR-35 care-data export** (condition 3): the export
     keeps its explicit care column allowlists and never queries either
     table; consent records are covered by support-mediated access. S7
@@ -165,6 +166,16 @@ NOT a read-only state (FR-33: locked means no sign-in and no data
 access). No new table is created — the schema keeps the ten-table SPEC
 set plus the disclosed `rate_limit` counter and the marketing consent
 tables (`0003_marketing_consent.sql`, issue #53).
+
+## Migration 0005 — analytics consent (issue #63)
+
+`0005_analytics_consent.sql` adds `analytics_consent`, one row per account
+(`user_id` primary key, `granted`, `updated_at`), cascading with the owner.
+No row means not granted. The table is not in `REQUIRED_SCHEMA_TABLES` and
+is not part of the care-data export. Self-host does not read it to load a
+tag. Apply it with `npm run migrate` before a version that records consent
+is exposed; a missing table fails the analytics gate closed and leaves the
+rest of the app usable.
 
 ## Packaging (issue #37)
 

@@ -308,6 +308,7 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
     );
     expect(wrapped.map((fn) => fn.name).sort()).toEqual([
       "getAccountDeleteContextFn",
+      "getAnalyticsConsent",
       "getAppGate",
       "getAuthFlags",
       "getMarketingSettings",
@@ -323,8 +324,8 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
       (fn) => fn.wrapper === "withErrorBoundary",
     );
     // 9 auth + 1 account deletion (#31) + 4 children + 5 templates +
-    // 4 logs + 3 entries + 4 billing (#30).
-    expect(wrapped.length).toBe(30);
+    // 4 logs + 3 entries + 4 billing (#30) + 1 analytics consent (#63).
+    expect(wrapped.length).toBe(31);
     for (const expected of [
       "signUp",
       "signIn",
@@ -336,6 +337,7 @@ describe("B — every envelope-returning handler runs inside withErrorBoundary",
       "verifyEmailToken",
       "resendVerification",
       "deleteAccountFn",
+      "setAnalyticsConsent",
       "listChildrenFn",
       "createChildFn",
       "updateChildFn",
@@ -379,7 +381,11 @@ describe("B2 — every server-function handler runs inside an error boundary", (
     // (FR-02; tests/unit/import-boundary.test.ts guards the route side).
     [join("src", "server", "server-flags.ts")]: {
       reason: "the `/` render path must stay free of digital imports",
-      imports: ["./analytics-boundary", "./runtime-config"],
+      imports: [
+        "./analytics-boundary",
+        "./analytics-consent-cookie",
+        "./runtime-config",
+      ],
     },
     // Verifies a signed token and reads one flag. No session, no database.
     [join("src", "server", "marketing", "withdraw-page.ts")]: {

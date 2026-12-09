@@ -36,7 +36,8 @@
 //
 // Optional: --network drives the pages in Chrome (playwright-core, channel
 // chrome or PARITY_CHROME_EXECUTABLE) and records googletagmanager.com
-// requests, proving GTM loads on cloud `/` only and nowhere else.
+// requests. Anonymous cloud pages do not load GTM until analytics consent
+// is granted (issue #63); self-host never loads it.
 import { parseArgs } from "node:util";
 
 const GTM_ID = "GTM-NP4XPXZS";
@@ -59,7 +60,7 @@ const SCENARIOS = {
     checks: "none",
   },
   "cloud-launch-disabled": {
-    gtmOnRoot: true,
+    gtmOnRoot: false,
     readyz: { status: 200, problemVariable: null, ready: true },
     digital: 404,
     webhook: 404,
@@ -68,7 +69,7 @@ const SCENARIOS = {
     checks: "none",
   },
   "cloud-enabled-unready": {
-    gtmOnRoot: true,
+    gtmOnRoot: false,
     readyz: { status: 503, problemVariable: "DATABASE_URL", ready: false },
     digital: 503,
     webhook: 503,
@@ -77,7 +78,7 @@ const SCENARIOS = {
     checks: "auth-smtp-stripe",
   },
   "cloud-enabled-unready-vars": {
-    gtmOnRoot: true,
+    gtmOnRoot: false,
     readyz: {
       status: 503,
       problemVariable: null,
@@ -130,7 +131,7 @@ const SCENARIOS = {
   // unsigned POST with the permanent 400 (invalid signature) — never a
   // gate JSON and never the SSR catch-all.
   "cloud-enabled-ready-db": {
-    gtmOnRoot: true,
+    gtmOnRoot: false,
     readyz: {
       status: 200,
       problemVariable: null,

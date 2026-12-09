@@ -31,13 +31,16 @@ import {
 } from "./base-options";
 import { sendResetEmail, sendVerificationEmail } from "./mailer";
 import { forwardLibraryLog } from "./library-log";
+import { noteAnalyticsSignupUser } from "../analytics-consent-signup";
 
 /**
  * The configured `APP_URL` as a URL, or null when absent/invalid. The
  * runtime-config layer treats a broken APP_URL as a readiness problem; this
  * helper only avoids throwing at import time.
  */
-export function appUrl(env: Record<string, string | undefined> = process.env): URL | null {
+export function appUrl(
+  env: Record<string, string | undefined> = process.env,
+): URL | null {
   const raw = env.APP_URL?.trim();
   if (!raw) {
     return null;
@@ -153,8 +156,11 @@ export function buildRuntimeAuthOptions(): BetterAuthOptions {
     databaseHooks: {
       user: {
         create: {
-          after: async () => {
+          after: async (user) => {
             logEvent("auth.signup", {});
+            if (typeof user?.id === "string") {
+              noteAnalyticsSignupUser(user.id);
+            }
           },
         },
       },

@@ -391,9 +391,11 @@ tracing dependency is declared (guarded — see Tests).
 ## Self-host emits no telemetry
 
 - The GTM snippet exists in exactly one place, `src/routes/__root.tsx`,
-  behind the route-aware flag. `gtmEnabledForPath` is true only for cloud
-  and only on the exact root document, so self-host — and a missing or
-  unknown mode — loads it on no route.
+  behind the route-aware flag. `gtmMayLoad` is true only for cloud, only on
+  the public-page and `/app/*` allowlist, and only when analytics consent
+  was granted. Self-host, a missing or unknown mode, auth pages, and a
+  missing consent cookie load it on no route. There is no separate GTM
+  environment kill switch.
 - `package.json` declares no telemetry, tracing or analytics dependency.
 - Better Auth 1.7.28 carries a telemetry hook of its own. It is inert unless
   an operator BOTH names an endpoint (`BETTER_AUTH_TELEMETRY_ENDPOINT`) and

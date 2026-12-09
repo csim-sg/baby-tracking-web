@@ -85,9 +85,7 @@ const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function pageClaims(path: PublicPagePath): Claim[] {
-  return PUBLIC_PAGES[path].sections.flatMap(
-    (section) => section.claims ?? [],
-  );
+  return PUBLIC_PAGES[path].sections.flatMap((section) => section.claims ?? []);
 }
 
 /* ------------------------------------------------------------------ */
@@ -187,7 +185,8 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
   });
 
   it("the corrected TE-03 replaced the licence clause everywhere (no second text)", () => {
-    const corrected = "Self-hosting does not create a Toddlebook Cloud subscription.";
+    const corrected =
+      "Self-hosting does not create a Toddlebook Cloud subscription.";
     expect(claimText(findClaim("/terms", "TE-03")!)).toBe(corrected);
     const terms = stripHtml(renderPage("/terms"));
     expect(terms).toContain(corrected);
@@ -205,9 +204,7 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
       "What the Toddlebook cloud subscription costs",
     );
     // /terms carries exactly the deck's nine sections (TE-S1..TE-S9).
-    expect(
-      PUBLIC_PAGES["/terms"].sections.map((s) => s.heading.id),
-    ).toEqual([
+    expect(PUBLIC_PAGES["/terms"].sections.map((s) => s.heading.id)).toEqual([
       "TE-S1",
       "TE-S2",
       "TE-S3",
@@ -218,9 +215,7 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
       "TE-S8",
       "TE-S9",
     ]);
-    expect(
-      PUBLIC_PAGES["/privacy"].sections.map((s) => s.heading.id),
-    ).toEqual([
+    expect(PUBLIC_PAGES["/privacy"].sections.map((s) => s.heading.id)).toEqual([
       "PV-S1",
       "PV-S2",
       "PV-S3",
@@ -230,12 +225,17 @@ describe("AC-S1b-1: every deck row renders exactly once on its page", () => {
       "PV-S7",
       "PV-S8",
     ]);
-    expect(
-      PUBLIC_PAGES["/pricing"].sections.map((s) => s.heading.id),
-    ).toEqual(["PR-S1", "PR-S2", "PR-S3", "PR-S4"]);
-    expect(
-      PUBLIC_PAGES["/support"].sections.map((s) => s.heading.id),
-    ).toEqual(["SU-S1", "SU-S2", "SU-S3"]);
+    expect(PUBLIC_PAGES["/pricing"].sections.map((s) => s.heading.id)).toEqual([
+      "PR-S1",
+      "PR-S2",
+      "PR-S3",
+      "PR-S4",
+    ]);
+    expect(PUBLIC_PAGES["/support"].sections.map((s) => s.heading.id)).toEqual([
+      "SU-S1",
+      "SU-S2",
+      "SU-S3",
+    ]);
   });
 });
 
@@ -310,7 +310,12 @@ const REMOVED_PHRASES = [
 const RENAMED_HEADINGS: [PublicPagePath, string, string, string][] = [
   ["/privacy", "PV-S3", "Optional marketing-data use", "Product suggestions"],
   ["/privacy", "PV-S4", "Analytics is a separate choice", "Analytics"],
-  ["/terms", "TE-S5", "Retention, export and resubscription", "Account retention"],
+  [
+    "/terms",
+    "TE-S5",
+    "Retention, export and resubscription",
+    "Account retention",
+  ],
   [
     "/terms",
     "TE-S7",
@@ -334,9 +339,7 @@ describe("Strategist copy corrections (issue #57 comments 7415326499, 7415926380
     expect(stripHtml(renderPage("/terms"))).toContain(launchPrice);
     // The overstated permanence/total-charge promise must not return.
     for (const path of PUBLIC_PAGE_PATHS) {
-      expect(stripHtml(renderPage(path))).not.toContain(
-        "final amount you pay",
-      );
+      expect(stripHtml(renderPage(path))).not.toContain("final amount you pay");
     }
   });
 
@@ -355,8 +358,10 @@ describe("Strategist copy corrections (issue #57 comments 7415326499, 7415926380
     expect(ids.filter((id) => REMOVED_ROW_IDS.includes(id))).toEqual([]);
     const moduleText = JSON.stringify(PUBLIC_PAGES);
     for (const phrase of REMOVED_PHRASES) {
-      expect(moduleText, `deleted phrase still in the module: ${phrase}`)
-        .not.toContain(phrase);
+      expect(
+        moduleText,
+        `deleted phrase still in the module: ${phrase}`,
+      ).not.toContain(phrase);
       for (const path of PUBLIC_PAGE_PATHS) {
         expect(
           stripHtml(renderPage(path)),
@@ -818,7 +823,10 @@ describe("AC-S1b-7: inline links are typed, internal and contained", () => {
         ...page.sections.flatMap((section) => [
           section.heading.text,
           ...(section.claims ?? []).map(claimText),
-          ...(section.pendingSlots ?? []).flatMap((slot) => [slot.label, slot.note]),
+          ...(section.pendingSlots ?? []).flatMap((slot) => [
+            slot.label,
+            slot.note,
+          ]),
         ]),
       ];
       for (const value of texts) {
@@ -993,9 +1001,7 @@ describe("S8: effective date on every page", () => {
   it("renders the effective date with the data-effective-date tripwire", () => {
     for (const path of PUBLIC_PAGE_PATHS) {
       const html = renderPage(path);
-      expect(html).toContain(
-        `data-effective-date="${EFFECTIVE_DATE.text}"`,
-      );
+      expect(html).toContain(`data-effective-date="${EFFECTIVE_DATE.text}"`);
       expect(html).toContain(`>${EFFECTIVE_DATE.text}</p>`);
       expect(html).not.toContain("data-draft-notice");
       expect(html).not.toContain("Draft — not yet in effect");
@@ -1005,12 +1011,12 @@ describe("S8: effective date on every page", () => {
   });
 
   it("privacy and terms name the published effective date", () => {
-    expect(claimText(pageClaims("/privacy").find((c) => c.id === "PV-34")!)).toContain(
-      "8 December 2026",
-    );
-    expect(claimText(pageClaims("/terms").find((c) => c.id === "TE-29")!)).toContain(
-      "8 December 2026",
-    );
+    expect(
+      claimText(pageClaims("/privacy").find((c) => c.id === "PV-34")!),
+    ).toContain("8 December 2026");
+    expect(
+      claimText(pageClaims("/terms").find((c) => c.id === "TE-29")!),
+    ).toContain("8 December 2026");
   });
 
   it("shared frame labels match the deck (nav, home link, skip link)", () => {
@@ -1142,9 +1148,10 @@ describe("structural guardrails (no backend coupling)", () => {
       join("src", "server", "server-flags.ts"),
       "utf8",
     );
-    // GTM enablement lives in analytics-boundary; server-flags only forwards
-    // the document pathname into gtmEnabledForPath (issue #33/#63 boundary).
-    expect(flags).toContain("gtmEnabledForPath");
+    // GTM enablement lives in analytics-boundary. server-flags forwards the
+    // document pathname and the consent cookie into gtmMayLoad (issue #63).
+    expect(flags).toContain("gtmMayLoad");
+    expect(flags).toContain("analyticsConsentGrantedFromCookieHeader");
     for (const path of PUBLIC_PAGE_PATHS) {
       expect(flags).not.toContain(`"${path}"`);
     }

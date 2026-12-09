@@ -83,10 +83,7 @@ async function insertChild(userId: string, nickname: string): Promise<string> {
   return String(rows[0]?.id);
 }
 
-async function insertTemplate(
-  userId: string,
-  name: string,
-): Promise<string> {
+async function insertTemplate(userId: string, name: string): Promise<string> {
   const rows = await query(
     `INSERT INTO sheet_template (user_id, name, config) VALUES ($1, $2, $3) RETURNING id`,
     [userId, name, JSON.stringify({ items: [{ label: "Feed" }] })],
@@ -148,12 +145,14 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     expect(first.output).toContain("auth runner applied");
     const second = runMigrate();
     expect(second.status).toBe(0);
-    expect(second.output).toContain("application schema present before run: yes");
+    expect(second.output).toContain(
+      "application schema present before run: yes",
+    );
     expect(second.output).toContain("re-run is a no-op");
     expect(second.output).not.toContain("FAILED");
   });
 
-  it("exactly the required tables exist: six application + four auth-owned + rate_limit + two marketing consent tables", async () => {
+  it("exactly the required tables exist: six application + four auth-owned + rate_limit + two marketing consent tables + analytics consent", async () => {
     const tables = (
       await query(
         `SELECT table_name FROM information_schema.tables
@@ -163,6 +162,7 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     ).map((row) => String(row.table_name));
     const expected = [
       "account",
+      "analytics_consent",
       "care_entry",
       "child_profile",
       "day_log",
@@ -180,9 +180,10 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       expect(tables).toContain(name);
     }
     // No migration-state table beyond the SPEC set + the disclosed
-    // operational tables: ADR-002 rate_limit (issue #24) and the two
+    // operational tables: ADR-002 rate_limit (issue #24), the two
     // ADR-003 marketing consent tables (SPEC-003 S3, issue #53; an
-    // AUTHORIZED 11 → 13 table-set change recorded in ADR-003 §9).
+    // AUTHORIZED 11 → 13 table-set change recorded in ADR-003 §9), and
+    // analytics_consent (issue #63; not a readiness table).
     expect(tables).toEqual(expected);
   });
 
@@ -195,9 +196,9 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     );
     const names = columns.map((column) => String(column.column_name));
     expect(names).toEqual(["key", "window_start", "count"]);
-    expect(String(columns.find((c) => String(c.column_name) === "key")?.data_type)).toBe(
-      "text",
-    );
+    expect(
+      String(columns.find((c) => String(c.column_name) === "key")?.data_type),
+    ).toBe("text");
   });
 
   it("SPEC columns, types and defaults exist (spot-checked per table)", async () => {
@@ -218,7 +219,9 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     );
     expect(col("child_profile", "user_id")?.data_type).toBe("text");
     expect(col("child_profile", "user_id")?.is_nullable).toBe("NO");
-    expect(col("child_profile", "nickname")?.data_type).toBe("character varying");
+    expect(col("child_profile", "nickname")?.data_type).toBe(
+      "character varying",
+    );
     // sheet_template
     expect(col("sheet_template", "config")?.data_type).toBe("jsonb");
     expect(col("sheet_template", "config_version")?.column_default).toContain(
@@ -303,7 +306,9 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
 
   it("the SPEC query-path indexes exist", async () => {
     const indexes = (
-      await query(`SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`)
+      await query(
+        `SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`,
+      )
     ).map((row) => String(row.indexname));
     for (const expected of [
       "child_profile_user_id_created_at_idx",
@@ -379,20 +384,18 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     const consentFk = find("marketing_consent_event_user_id_fkey");
     expect(consentFk?.definition).toContain('REFERENCES "user"(id)');
     expect(consentFk?.definition).toContain("ON DELETE CASCADE");
-    expect(
-      find("marketing_consent_event_purpose_check")?.definition,
-    ).toContain("marketing_data");
-    expect(
-      find("marketing_consent_event_action_check")?.definition,
-    ).toContain("withdrawn");
-    expect(
-      find("marketing_consent_event_source_check")?.definition,
-    ).toContain("account_settings");
+    expect(find("marketing_consent_event_purpose_check")?.definition).toContain(
+      "marketing_data",
+    );
+    expect(find("marketing_consent_event_action_check")?.definition).toContain(
+      "withdrawn",
+    );
+    expect(find("marketing_consent_event_source_check")?.definition).toContain(
+      "account_settings",
+    );
     // token_jti UNIQUE when present (single-use withdrawal tokens; multiple
     // NULL grants coexist).
-    expect(
-      find("marketing_consent_event_token_jti_key")?.contype,
-    ).toBe("u");
+    expect(find("marketing_consent_event_token_jti_key")?.contype).toBe("u");
     expect(find("marketing_suppression_reason_check")?.definition).toContain(
       "unsubscribe",
     );
@@ -403,9 +406,8 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       "PRIMARY KEY (subject_hash)",
     );
     // No marketing table is ready-gated (ADR-003 acceptance condition 1).
-    const { REQUIRED_SCHEMA_TABLES } = await import(
-      "../../src/server/db/database-check"
-    );
+    const { REQUIRED_SCHEMA_TABLES } =
+      await import("../../src/server/db/database-check");
     expect(
       REQUIRED_SCHEMA_TABLES.filter((table) => table.startsWith("marketing")),
     ).toEqual([]);
@@ -449,15 +451,15 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     ).rejects.toThrow(/marketing_consent_event_token_jti_key/);
 
     // Check constraints reject out-of-model values.
-    await expect(
-      insertEvent({ purpose: "analytics_data" }),
-    ).rejects.toThrow(/marketing_consent_event_purpose_check/);
-    await expect(
-      insertEvent({ action: "revoked" }),
-    ).rejects.toThrow(/marketing_consent_event_action_check/);
-    await expect(
-      insertEvent({ source: "email_campaign" }),
-    ).rejects.toThrow(/marketing_consent_event_source_check/);
+    await expect(insertEvent({ purpose: "analytics_data" })).rejects.toThrow(
+      /marketing_consent_event_purpose_check/,
+    );
+    await expect(insertEvent({ action: "revoked" })).rejects.toThrow(
+      /marketing_consent_event_action_check/,
+    );
+    await expect(insertEvent({ source: "email_campaign" })).rejects.toThrow(
+      /marketing_consent_event_source_check/,
+    );
 
     // Suppression: the hashed subject is the primary key (one row per
     // subject); the reason/source values are checked.
@@ -510,7 +512,13 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       query(
         `INSERT INTO day_log (user_id, child_id, template_id, log_date, config_snapshot)
          VALUES ($1, $2, $3, $4, $5)`,
-        [userB, await insertChild(userB, "Blair"), templateA, "2026-11-28", JSON.stringify({ items: [] })],
+        [
+          userB,
+          await insertChild(userB, "Blair"),
+          templateA,
+          "2026-11-28",
+          JSON.stringify({ items: [] }),
+        ],
       ),
     ).rejects.toThrow(/sheet_template|day_log_template_id_user_id_fkey/);
 
@@ -526,7 +534,11 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
 
     // One log per child/date: a second insert for the same child/date fails.
     const childB = await insertChild(userB, "Bee");
-    await insertDayLog({ userId: userB, childId: childB, logDate: "2026-12-01" });
+    await insertDayLog({
+      userId: userB,
+      childId: childB,
+      logDate: "2026-12-01",
+    });
     await expect(
       query(
         `INSERT INTO day_log (user_id, child_id, log_date, config_snapshot)
@@ -591,7 +603,11 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
     );
     // The same client_key on a DIFFERENT log is a different create and is
     // allowed (uniqueness is scoped to the log).
-    const otherLog = await insertDayLog({ userId, childId, logDate: "2026-11-26" });
+    const otherLog = await insertDayLog({
+      userId,
+      childId,
+      logDate: "2026-11-26",
+    });
     await query(
       `INSERT INTO care_entry (day_log_id, item_index, item_label, occurred_time, client_key)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -640,14 +656,21 @@ describeDb("PostgreSQL schema and owner constraints (#23)", () => {
       [suppressionHash],
     );
     await query(`DELETE FROM "user" WHERE id = $1`, [userId]);
-    expect(await query(`SELECT id FROM day_log WHERE id = $1`, [log2])).toHaveLength(0);
-    expect(await query(`SELECT user_id FROM subscription WHERE user_id = $1`, [userId])).toHaveLength(0);
-    expect(await query(`SELECT id FROM child_profile WHERE user_id = $1`, [userId])).toHaveLength(0);
     expect(
-      await query(
-        `SELECT id FROM marketing_consent_event WHERE user_id = $1`,
-        [userId],
-      ),
+      await query(`SELECT id FROM day_log WHERE id = $1`, [log2]),
+    ).toHaveLength(0);
+    expect(
+      await query(`SELECT user_id FROM subscription WHERE user_id = $1`, [
+        userId,
+      ]),
+    ).toHaveLength(0);
+    expect(
+      await query(`SELECT id FROM child_profile WHERE user_id = $1`, [userId]),
+    ).toHaveLength(0);
+    expect(
+      await query(`SELECT id FROM marketing_consent_event WHERE user_id = $1`, [
+        userId,
+      ]),
     ).toHaveLength(0);
     expect(
       await query(

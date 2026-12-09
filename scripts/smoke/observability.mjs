@@ -93,7 +93,7 @@ const SCENARIOS = {
     readyz: 200,
     digital: 404,
     webhook: 404,
-    gtmOnRoot: true,
+    gtmOnRoot: false,
   },
 };
 

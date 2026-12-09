@@ -1,5 +1,5 @@
 /**
- * The analytics boundary as ONE pure decision (FR-03/FR-38/FR-42; AC-12/
+ * The analytics boundary as pure decisions (FR-03/FR-38/FR-42; AC-12/
  * AC-17; ARCH-002 "Analytics boundary"; issues #33 / #63).
  *
  * Founder scope (8 Dec 2026, #63): on cloud, GTM may load on public
@@ -7,9 +7,12 @@
  * never loads on auth pages, `/api`, marketing-withdraw, health probes,
  * self-host, or when `DEPLOYMENT_MODE` is missing/unknown.
  *
- * Consent-gating (registration opt-in + profile uncheck) is a separate
- * #63 follow-up; this module only decides *where* the tag is allowed to
- * render. Pure: no runtime import, so nothing new can reach the client
+ * Founder scope (9 Dec 2026, #63): the tag also requires analytics consent.
+ * `gtmEnabledForPath` is only the path allowlist. `gtmMayLoad` ANDs that
+ * with an explicit grant. There is no separate GTM environment kill
+ * switch — unknown mode, self-host, an excluded path, and missing consent
+ * all stay off. Refusal never changes product behavior; it only withholds
+ * the tag. Pure: no runtime import, so nothing new can reach the client
  * bundle through ./server-flags.ts.
  */
 import type { RuntimeConfig } from "./runtime-config";
@@ -66,4 +69,20 @@ export function gtmEnabledForPath(
     return false;
   }
   return PUBLIC_GTM_PATHS.has(pathname) || isAppPath(pathname);
+}
+
+/**
+ * True only when the path allowlist passes AND analytics consent was granted.
+ * `analyticsConsentGranted` must already be the server's decision (signed
+ * cookie or an equivalent fail-closed read). Anything other than `true`
+ * keeps the tag off.
+ */
+export function gtmMayLoad(
+  config: RuntimeConfig,
+  pathname: string,
+  analyticsConsentGranted: boolean,
+): boolean {
+  return (
+    analyticsConsentGranted === true && gtmEnabledForPath(config, pathname)
+  );
 }

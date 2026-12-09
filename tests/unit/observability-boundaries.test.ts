@@ -23,7 +23,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative as relativePath, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { gtmEnabledForPath } from "../../src/server/analytics-boundary";
+import {
+  gtmEnabledForPath,
+  gtmMayLoad,
+} from "../../src/server/analytics-boundary";
 import { parseRuntimeConfig } from "../../src/server/runtime-config";
 
 const ROOT = join(process.cwd(), "src");
@@ -267,7 +270,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
     }
   });
 
-  it("cloud loads GTM on public pages and /app, not auth/api/marketing/probes", () => {
+  it("cloud path allowlist permits public pages and /app, not auth/api/marketing/probes", () => {
     for (const CLOUD_APP_ENABLED of [undefined, "false", "true"]) {
       const config = parseRuntimeConfig({
         ...configured,
@@ -313,6 +316,55 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
       "https://evil.example/",
     ]) {
       expect(gtmEnabledForPath(config, pathname), pathname).toBe(false);
+    }
+  });
+
+  it("loads GTM only when the path allowlist passes AND consent is granted", () => {
+    const cloud = parseRuntimeConfig({
+      ...configured,
+      DEPLOYMENT_MODE: "cloud",
+    });
+    const selfhost = parseRuntimeConfig({
+      ...configured,
+      DEPLOYMENT_MODE: "selfhost",
+    });
+    const unknown = parseRuntimeConfig({ ...configured });
+    const allowed = [
+      "/",
+      "/app",
+      "/app/billing",
+      "/app/settings",
+      "/app/logs/2019-07-15/print",
+      "/pricing",
+      "/privacy",
+      "/terms",
+      "/support",
+    ];
+    for (const pathname of allowed) {
+      expect(gtmMayLoad(cloud, pathname, true), pathname).toBe(true);
+      expect(gtmMayLoad(cloud, pathname, false), `${pathname} denied`).toBe(
+        false,
+      );
+      expect(gtmMayLoad(selfhost, pathname, true), `selfhost ${pathname}`).toBe(
+        false,
+      );
+      expect(gtmMayLoad(unknown, pathname, true), `unknown ${pathname}`).toBe(
+        false,
+      );
+    }
+    for (const pathname of [
+      "/sign-in",
+      "/sign-up",
+      "/forgot-password",
+      "/reset-password",
+      "/verify-email",
+      "/sign-in/extra",
+      "/api/auth/ok",
+      "/marketing/withdraw",
+      "/healthz",
+      "/readyz",
+    ]) {
+      expect(gtmMayLoad(cloud, pathname, true), pathname).toBe(false);
     }
   });
 });

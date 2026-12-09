@@ -47,8 +47,8 @@
  * Structural exclusions (D6): every query selects an explicit column
  * allowlist — no `select *` anywhere in this module. The `session`,
  * `account` (password hashes), `verification` (tokens), `rate_limit`,
- * `subscription`, and `stripe_event` tables are never queried. The
- * `user` table contributes only the account email, which arrives from
+ * `subscription`, `stripe_event`, and `analytics_consent` tables are never
+ * queried. The `user` table contributes only the account email, which arrives from
  * the session (the owner is ALWAYS session-derived, D8), so this module
  * performs no user-table query at all.
  *
@@ -335,7 +335,8 @@ export async function serializeOwnerExport(
   options: { byteLimit?: number } = {},
 ): Promise<ExportOutcome> {
   // D6: explicit column allowlists — no `select *`; the auth, rate_limit,
-  // subscription and stripe_event tables are never queried.
+  // subscription, stripe_event, and analytics_consent tables are never
+  // queried.
   const childRows = await getDb()
     .select({
       id: childProfiles.id,

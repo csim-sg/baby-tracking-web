@@ -37,7 +37,8 @@
  *      transaction (ADR-002 §1 control 3).
  *   5. Hard-delete `"user"`, cascading `"account"`, `"child_profile"`,
  *      `"sheet_template"`, `"day_log"`, `"care_entry"`, `"subscription"`,
- *      and `"marketing_consent_event"` in the same transaction.
+ *      `"marketing_consent_event"`, and `"analytics_consent"` in the same
+ *      transaction.
  *      `"marketing_suppression"` (no user FK, ADR-003 §4) and global
  *      `"stripe_event"` idempotency records intentionally survive.
  *
@@ -124,11 +125,11 @@ export async function hardDeleteUserAccount(
 
     // Hard-delete the owner root row: PostgreSQL cascades `account`,
     // `child_profile` -> `day_log` -> `care_entry`, `sheet_template`,
-    // `subscription`, and `marketing_consent_event` atomically.
-    const deleted = await client.query(
-      `DELETE FROM "user" WHERE "id" = $1`,
-      [userRow.id],
-    );
+    // `subscription`, `marketing_consent_event`, and `analytics_consent`
+    // atomically.
+    const deleted = await client.query(`DELETE FROM "user" WHERE "id" = $1`, [
+      userRow.id,
+    ]);
     if ((deleted.rowCount ?? 0) === 0) {
       await client.query("ROLLBACK");
       inTransaction = false;

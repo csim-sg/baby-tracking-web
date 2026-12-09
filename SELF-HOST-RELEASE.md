@@ -17,6 +17,8 @@ No image tag, digest, or release notes URL is published by this document.
 - Full application-layer inventory and license texts remain in
   `THIRD-PARTY-LICENSES.md`. That inventory must be re-run for the release
   commit and the pinned base-image digest before any published release.
+  The 2026-12-09 note below observes the moving `node:22-alpine` tag only.
+  It is not that re-run, and it does not pin the Dockerfile.
 - Presence of `LICENSE` / `NOTICE` records the selected licence and notice
   packaging inputs. It is not a claim that a distributed image is compliant.
 
@@ -60,20 +62,25 @@ digest must not be overwritten.
 - [ ] CI and the required release checks pass on the tagged commit.
 - [ ] The release includes the license and third-party notices applicable to
       the distributed image, verified inside the built image (not only in the
-      repository tree). **R1 remains open at the release commit:** the
-      Dockerfile copies those files into `/app/licenses` when they exist in
-      the checkout. This repository has not verified that directory inside
-      an image built from a release commit. The moving `node:22-alpine` tag
-      is not that check.
+      repository tree). **Engineering evidence, not a release:** on
+      2026-12-09 a local linux/amd64 image built from commit `9f91585`
+      contained `/app/licenses/LICENSE`, `NOTICE`, and
+      `THIRD-PARTY-LICENSES.md`, byte-identical to that commit. The image
+      was not tagged for publication and was not pushed. Repeat the check
+      on the tagged release commit before publication. Commands, digests,
+      and checksums are in the R1 section below.
 - [ ] **R4 — Alpine / `node:22-alpine` GPL base-image obligations (open).**
-      The retrieval map and the shape of a GPL-2.0 written offer are recorded
-      in the next section for the package versions already inventoried. That
-      record does not ship corresponding source, does not publish an offer,
-      and does not verify every base-image package. R4 stays open.
+      The retrieval map below covers the package versions already
+      inventoried (Alpine 3.24.4). `GPL-SOURCE-OFFER.md` is an unpublished
+      template with blanks for a later founder signature. That template is
+      not a written offer, is not in force, and does not ship corresponding
+      source. The 2026-12-09 image is Alpine 3.25.0, so the 3.24 map does
+      not describe it. R4 stays open.
 - [ ] Migration instructions, backup/restore boundaries, configuration
       requirements, and known limitations are in the release notes.
 - [ ] The published image digest matches the image built from the tagged
-      commit. (No digest is recorded here; none has been published.)
+      commit. No release digest is published. Digests of the moving
+      `node:22-alpine` tag recorded below are observations, not a pin.
 - [ ] The release notes make no managed-hosting, uptime, SLA, or support-time
       promise.
 
@@ -91,13 +98,16 @@ The `Dockerfile` still uses the moving tag `node:22-alpine`. It is not
 digest-pinned. `THIRD-PARTY-LICENSES.md` records one earlier BuildKit
 resolution, `node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a`
 (Alpine 3.24.4 and the package versions in that file's section 3.1). On
-2026-12-08 the Docker Hub tag `library/node:22-alpine` reported tag digest
+2026-12-08, and again on 2026-12-09, the Docker Hub tag
+`library/node:22-alpine` reported tag digest
 `sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694`
 and linux/amd64 digest
 `sha256:6a0bf90f61533d4e81c50cde9fef48e29ee57f96ad8c8fe55b1d2dbeb234cb5f`.
-Neither equals the inventoried digest. The table below applies only to the
-inventoried versions. A recipient of a different image must read that
-image, not this table.
+Neither equals the inventoried digest. These two digests are observations
+of the moving tag. They are not a release pin, and the Dockerfile was not
+changed to use them. The retrieval map below applies only to the
+inventoried 3.24.4 versions. A recipient of a different image must read
+that image, not this map.
 
 ### How a recipient locates the Alpine build inputs
 
@@ -156,10 +166,13 @@ party that source for a charge no more than the cost of physically
 performing the distribution. Passing on someone else's offer is limited to
 noncommercial distribution.
 
-This repository does not put that source in the image and does not publish
-such an offer. The table is a retrieval map for the inventoried versions.
-It is not source accompanying a distributed image, and it is not a written
-offer from Antpolis. Publishing this map does not meet either alternative.
+This repository does not put that source in the image. `GPL-SOURCE-OFFER.md`
+is a template a founder could fill, sign, and publish later. Until that
+happens the template is not a written offer, is not in force, and does not
+accompany any image. The retrieval map is for the inventoried 3.24.4
+versions only. It is not source accompanying a distributed image, and it is
+not a written offer from Antpolis. Publishing the map or the template does
+not meet either GPL-2.0 section 3 alternative.
 
 ### GCC runtime-library exception
 
@@ -194,7 +207,8 @@ the base-package license texts or otherwise keep them with the image;
 accompany the GPL object code with its corresponding source or with a real
 written offer from the distributor; and verify the GCC runtime exception
 against the shipped library versions. Digest pinning alone does not close
-R4. This section does not close it either.
+R4. This section does not close it. `GPL-SOURCE-OFFER.md` does not close
+it either: the file is an unpublished template.
 
 ## Traceability note — cloud gates remain separate
 
@@ -203,12 +217,119 @@ readiness, and self-host release work is not evidence that cloud charging
 may start. Specifically:
 
 - #40 (pre-charging privacy / terms / tax / support) is Done on the cloud
-  track (closed 2026-12-08). That closure stays on the cloud track. It does
-  not satisfy a self-host release checklist item and does not mean a
-  self-host release is a cloud launch.
-- #42 (restore drill / RPO–RTO evidence) remains open and deferred. As of
-  2026-12-08 the issue is open and the board state is Blocked. Progress on
+  track (closed 2026-12-08; board Done on 2026-12-09). That closure stays
+  on the cloud track. It does not satisfy a self-host release checklist
+  item and does not mean a self-host release is a cloud launch.
+- #38 (cloud deployment, configuration, and secrets) remains open. On
+  2026-12-09 the issue is open and the board state is Blocked. It is not a
+  self-host release gate and is not completed by this slice.
+- #42 (restore drill / RPO–RTO evidence) remains open and deferred. On
+  2026-12-09 the issue is open and the board state is Blocked. Progress on
   #41 does not complete it.
 
 Closing or progressing #41 must not imply that the cloud track and the
 self-host release track are the same gate.
+
+## R1 — notices inside an image built from current main
+
+Checked on 2026-12-09 against commit `9f915858ca0c6486d3add2ae7a1c75b3d092c443`
+(`origin/main` at the start of this slice; merge of PR #85). Docker client
+and server 29.10.1. The worktree was
+`/home/chrissim/Projects/worktree/baby-tracking-web/issue-41-finish`. The
+local image tag `toddlebook-r1-verify:9f91585` was not pushed and is not a
+release tag. Local image id
+`sha256:f7fe55bb733d84da3b9bffad40e33fe3f9aae8c6532afd5fb5f3b9888ebfdad3`
+(created 2026-12-09T01:53:21Z). That id is a local build identifier only.
+
+Commands:
+
+```sh
+docker pull node:22-alpine
+docker buildx imagetools inspect node:22-alpine
+docker build -t toddlebook-r1-verify:9f91585 .
+docker run --rm --entrypoint ls toddlebook-r1-verify:9f91585 -la /app/licenses
+docker run --rm --entrypoint sha256sum toddlebook-r1-verify:9f91585 \
+  /app/licenses/LICENSE /app/licenses/NOTICE /app/licenses/THIRD-PARTY-LICENSES.md
+sha256sum LICENSE NOTICE THIRD-PARTY-LICENSES.md
+```
+
+The runtime user is `node` (uid 1000). That user can list `/app/licenses`.
+The directory contains only these three files, mode `0644`, owner `node`:
+
+| File | Bytes | SHA-256 (image and worktree match) |
+| --- | --- | --- |
+| `LICENSE` | 1073 | `040e308bdf1016378cdd08eb7b97e6d01af3040b4c8e3e5c9e2adcd4608e3d46` |
+| `NOTICE` | 5129 | `463f17fc4352419eb910fe951c1e26a51cadaef8a254c9ecb5b013b9de4fb845` |
+| `THIRD-PARTY-LICENSES.md` | 74154 | `0be6267264601a8027c2d893f61bec004c31eaf6fb5016c2343c94f29f12fdf6` |
+
+`LICENSE` in that tree begins `MIT License` / `Copyright (c) 2026 Antpolis Pte Ltd`.
+This documentation commit does not modify those three files, so the same
+checksums still identify them here. This check does not re-run the
+application-layer bundler inventory in `THIRD-PARTY-LICENSES.md` section 1
+(that record remains the 2026-12-04 inspection at `01ef074`). It also does
+not make this commit a tagged release. The checklist item for a published
+release image stays open.
+
+## Base-image observation on 2026-12-09 (not a release pin)
+
+`docker image inspect` and `docker buildx imagetools inspect` on
+`node:22-alpine`, after `docker pull`, reported the same digests as the
+2026-12-08 observation:
+
+- tag / index digest: `sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694`
+- linux/amd64 manifest: `sha256:6a0bf90f61533d4e81c50cde9fef48e29ee57f96ad8c8fe55b1d2dbeb234cb5f`
+
+The linux/amd64 manifest annotations name base `alpine:3.25` at
+`sha256:9a02d613f3a6d99870f9a9dd74a8cd2fe7cd1e61ff8d0b44381464e26b8b8d0d`,
+image created 2026-12-04T17:43:13Z, source revision
+`805b69a35b265509ab9ce22d404282825c0d1a50` on
+`nodejs/docker-node` path `22/alpine3.25`. The Dockerfile was not changed
+to pin either digest.
+
+The app image and `node:22-alpine` had the same `/lib/apk/db/installed`
+(19 packages) and the same `/etc/alpine-release` (`3.25.0`). Node in that
+image is v22.23.5, npm 10.9.9, corepack 0.36.0. License labels match
+section 3.1 of `THIRD-PARTY-LICENSES.md`. Versions do not: the inventoried
+image is Alpine 3.24.4. The `c:` repo-commit field is populated in this
+image. Those commits were read from the image and were not checked out, and
+no upstream tarball was fetched for them. The 3.24 retrieval map above does
+not describe this image.
+
+| Package | Inventoried 3.24.4 | Observed 3.25.0 | Observed `c:` |
+| --- | --- | --- | --- |
+| `alpine-baselayout`, `alpine-baselayout-data` | 3.7.2-r1 | 3.8.0-r0 | `5b1304f9d08f9bd7f8780f7d0cf47f99518b6a65` |
+| `alpine-keys` | 2.6-r0 | 2.6-r0 | `b9f23becced4d7b3ccc0fa0f28530243ccd314a0` |
+| `alpine-release` | 3.24.4-r0 | 3.25.0-r0 | `9ab452d70bdd82da9bb573e02c95d5ef0ba45892` |
+| `apk-tools`, `libapk` | 3.0.9-r0 | 3.0.11-r0 | `2352a603e541c6c9f08c6099c8c101178779fb7d` |
+| `busybox`, `busybox-binsh`, `ssl_client` | 1.37.0-r31 | 1.38.0-r9 | `670c4c332e98ff2e88db95867c088c82161d1cf5` |
+| `ca-certificates-bundle` | 20261020-r0 | 20261020-r0 | `1c5642bff0a86736a8ae3a78f13977867add64ff` |
+| `libgcc`, `libstdc++`, `libatomic` | 15.2.0-r5 | 15.2.0-r9 | `21530a8b7b00b34c648a6b3744d461f32203a885` |
+| `libcrypto3`, `libssl3` | 3.5.9-r0 | 3.5.10-r0 | `50ad5d792191f346db948d0ca6614c561e3d3b4b` |
+| `musl`, `musl-utils` | 1.2.6-r3 | 1.2.6-r7 | `68e3a21a1aa6cc7d2b493f6dcf2e3489d85bccac` |
+| `scanelf` | 1.3.9-r1 | 1.3.11-r0 | `b52be3442ea62ff9338745ccac4792fd4c57ab46` |
+| `zlib` | 1.3.2-r1 | 1.4-r0 | `b2950bb0ed4be3c96c018350a4d1848316bf211c` |
+
+No base-package license text was added to the image. No corresponding
+source was added. This observation does not close R4.
+
+## AC-19 traceability (this slice does not close AC-19)
+
+AC-19 asks for a final AC/FR/TR traceability record in which self-host
+release gates are satisfied and cloud gates are not treated as done by
+implication. This slice records the split. It does not re-audit every
+acceptance criterion, and it does not close AC-19, because R4, a tagged
+image, and release notes for a real self-host release are still open.
+
+GitHub issue state on 2026-12-09 for milestone SPEC-002, from `gh issue list`
+(board state only where this pass read the project item):
+
+| Issues | GitHub | Board read this pass | Relation to self-host release |
+| --- | --- | --- | --- |
+| #18–#37, #67 | closed | #36 Done | Implementation and self-host acceptance inputs. #36 and #37 are the checklist items already marked above. Closing them does not publish a release. |
+| #40 | closed | Done | Cloud pre-charging track. Not a self-host release gate. |
+| #38 | open | Blocked | Cloud deployment and secrets. Open, and not implied done. |
+| #39 | open | Backlog | GOV-001 / runbook. Open, and separate from this release. |
+| #41 | open | In Progress at the start of this slice | This issue. R1 has local image evidence. R4 and the published tag stay open. |
+| #42 | open | Blocked | Restore drill. Deferred, and not implied done. |
+| #63 | open | In Progress | Cloud GTM follow-up. Not a self-host release gate. |
+| #64, #65 | open | no canonical Workflow State | Cloud retention follow-ups. Not implied done. |

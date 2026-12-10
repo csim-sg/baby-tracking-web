@@ -631,8 +631,32 @@ function Home() {
           ♡ Designed with care for the beautiful chaos of little days.
         </div>
       </section>
-      <footer className="flex h-[44px] items-center justify-between border-t border-t-line text-[9px] text-[#a4a69d] print:hidden">
-        © 2026 Toddlebook <span>Made for the moments that matter　♥</span>
+      <footer className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-t-line py-2 text-[9px] text-[#a4a69d] print:hidden">
+        <span>© 2026 Toddlebook</span>
+        <nav
+          aria-label="Policies and about"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1"
+        >
+          <a
+            href="/pricing"
+            className="font-medium text-[#748578] underline-offset-2 hover:underline"
+          >
+            Pricing
+          </a>
+          <a
+            href="/privacy"
+            className="font-medium text-[#748578] underline-offset-2 hover:underline"
+          >
+            Privacy
+          </a>
+          <a
+            href="/about"
+            className="font-medium text-[#748578] underline-offset-2 hover:underline"
+          >
+            About us
+          </a>
+        </nav>
+        <span>Made for the moments that matter　♥</span>
       </footer>
     </main>
   );

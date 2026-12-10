@@ -154,6 +154,12 @@ function AppShell() {
           >
             Support
           </a>
+          <a
+            href="/about"
+            className="inline-flex min-h-11 items-center font-medium text-ui-green underline-offset-2 hover:underline"
+          >
+            About us
+          </a>
         </nav>
       </footer>
     </div>

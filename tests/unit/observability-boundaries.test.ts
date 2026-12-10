@@ -232,6 +232,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
     "/privacy",
     "/terms",
     "/support",
+    "/about",
   ];
 
   const configured = {
@@ -293,6 +294,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
         "/privacy",
         "/terms",
         "/support",
+        "/about",
       ]);
     }
   });
@@ -339,6 +341,7 @@ describe("analytics boundary (FR-03/FR-42; AC-12/AC-17)", () => {
       "/privacy",
       "/terms",
       "/support",
+      "/about",
     ];
     for (const pathname of allowed) {
       expect(gtmMayLoad(cloud, pathname, true), pathname).toBe(true);

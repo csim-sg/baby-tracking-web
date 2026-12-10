@@ -62,6 +62,7 @@ const ROUTE_FILES: Record<string, string> = {
   "/privacy": join(ROUTE_DIR, "privacy.tsx"),
   "/terms": join(ROUTE_DIR, "terms.tsx"),
   "/support": join(ROUTE_DIR, "support.tsx"),
+  "/about": join(ROUTE_DIR, "about.tsx"),
 };
 
 function renderPage(path: PublicPagePath): string {
@@ -92,8 +93,8 @@ function pageClaims(path: PublicPagePath): Claim[] {
 /* Route inventory                                                     */
 /* ------------------------------------------------------------------ */
 
-describe("public route inventory (exactly four pages)", () => {
-  it("has exactly the four route files and no other public route was added", () => {
+describe("public route inventory", () => {
+  it("has exactly the public route files and no other public route was added", () => {
     for (const file of Object.values(ROUTE_FILES)) {
       expect(readFileSync(file, "utf8")).toContain("createFileRoute");
     }
@@ -439,12 +440,23 @@ const EXPECTED_DRAFT_ROW_IDS = [
   "BRAND-WORDMARK",
   "EFFECTIVE-DATE",
   "NAV-ARIA",
+  "NAV-ABOUT",
   "NAV-HOME",
   "NAV-PRICING",
   "NAV-PRIVACY",
   "NAV-SUPPORT",
   "NAV-TERMS",
   "SKIP-LINK",
+  // /about (founder footer page; F-01 reused as approved claim)
+  "AB-01",
+  "AB-02",
+  "AB-DESC",
+  "AB-H1",
+  "AB-META",
+  "AB-PURPOSE",
+  "AB-S1",
+  "AB-S2",
+  "AB-S3",
   // /pricing (deck D rows PR-04/07/08 + editorial)
   "PR-04",
   "PR-07",
@@ -554,6 +566,7 @@ const EXPECTED_DRAFT_ROW_IDS = [
 
 /** The frozen approved row-ID set (deck rows citing SPEC-003 sources). */
 const EXPECTED_APPROVED_ROW_IDS = [
+  "AB-00",
   "F-01",
   "PR-01",
   "PR-02",
@@ -587,14 +600,14 @@ describe("AC-S1b-3: provenance map is complete and constrained", () => {
 
   it("every row carries a valid status and matching source class", () => {
     const rows = collectClaimSourceMap();
-    // S1b head 117, then S8 slot fill: drop 8 pending slot rows, add 17
-    // founder-verified draft claims (PV-40…PV-56).
-    expect(rows.length).toBe(126);
+    // Prior 126 + /about: meta/desc/h1/purpose (4) + 3 headings + AB-00
+    // (approved) + AB-01 + AB-02 + NAV-ABOUT = 10 draft + 1 approved.
+    expect(rows.length).toBe(137);
     const byStatus = rows.reduce<Record<string, number>>((counts, row) => {
       counts[row.status] = (counts[row.status] ?? 0) + 1;
       return counts;
     }, {});
-    expect(byStatus).toEqual({ approved: 16, draft: 110 });
+    expect(byStatus).toEqual({ approved: 17, draft: 120 });
     // No row cites C (FR-08 + FR-11) or M (FR-12 + FR-14) any more.
     expect(
       rows.filter((row) => /FR-08 \+ FR-11|FR-12 \+ FR-14/.test(row.source)),
@@ -1025,12 +1038,14 @@ describe("S8: effective date on every page", () => {
       "Privacy",
       "Terms",
       "Support",
+      "About us",
     ]);
     expect(PUBLIC_NAV_LINKS.map((link) => link.path)).toEqual([
       "/pricing",
       "/privacy",
       "/terms",
       "/support",
+      "/about",
     ]);
     expect(HOME_LINK_LABEL.text).toBe("Back to Toddlebook");
     expect(SKIP_LINK_LABEL.text).toBe("Skip to content");
@@ -1060,11 +1075,11 @@ describe("cross-navigation without a `/` entry point", () => {
     }
   });
 
-  it("`/` gains no link into the new pages (unchanged entry points)", () => {
+  it("`/` footer links Pricing, Privacy and About us", () => {
     const index = readFileSync(join(ROUTE_DIR, "index.tsx"), "utf8");
-    for (const path of PUBLIC_PAGE_PATHS) {
-      expect(index).not.toContain(path);
-    }
+    expect(index).toContain('href="/pricing"');
+    expect(index).toContain('href="/privacy"');
+    expect(index).toContain('href="/about"');
   });
 });
 

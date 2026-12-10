@@ -52,12 +52,13 @@
  *   page shows the effective date `8 December 2026`.
  */
 
-/** Page paths, in navigation order. Exactly these four; no other public page. */
+/** Page paths, in navigation order. */
 export const PUBLIC_PAGE_PATHS = [
   "/pricing",
   "/privacy",
   "/terms",
   "/support",
+  "/about",
 ] as const;
 
 export type PublicPagePath = (typeof PUBLIC_PAGE_PATHS)[number];
@@ -185,7 +186,7 @@ export type PublicPage = {
 
 const D = STRATEGIST_DRAFT;
 
-/** Shared navigation entries (header cross-links, all four pages). */
+/** Shared navigation entries (header cross-links). */
 export const PUBLIC_NAV_LINKS: {
   id: string;
   path: PublicPagePath;
@@ -195,7 +196,20 @@ export const PUBLIC_NAV_LINKS: {
   { id: "NAV-PRIVACY", path: "/privacy", label: "Privacy" },
   { id: "NAV-TERMS", path: "/terms", label: "Terms" },
   { id: "NAV-SUPPORT", path: "/support", label: "Support" },
+  { id: "NAV-ABOUT", path: "/about", label: "About us" },
 ];
+
+/**
+ * Compact policy links for the free `/` footer and the public-page footer
+ * landmark (Pricing covers payment; Privacy; About us). Reuses the same
+ * nav row IDs so the provenance map stays single-sourced.
+ */
+export const FOOTER_POLICY_LINKS = PUBLIC_NAV_LINKS.filter(
+  (link) =>
+    link.path === "/pricing" ||
+    link.path === "/privacy" ||
+    link.path === "/about",
+);
 
 /** Accessibility label of the header nav landmark. */
 export const NAV_ARIA_LABEL: ProvenanceString = {
@@ -923,12 +937,73 @@ export const SUPPORT_PAGE: PublicPage = {
   ],
 };
 
-/** All four pages, keyed by path (navigation order). */
+/* ------------------------------------------------------------------ */
+/* /about                                                              */
+/* ------------------------------------------------------------------ */
+
+export const ABOUT_PAGE: PublicPage = {
+  path: "/about",
+  metaTitle: { id: "AB-META", source: D, text: "About us — Toddlebook" },
+  metaDescription: {
+    id: "AB-DESC",
+    source: D,
+    text: "Who makes Toddlebook and how to reach Antpolis Pte Ltd.",
+  },
+  h1: { id: "AB-H1", source: D, text: "About us" },
+  purpose: {
+    id: "AB-PURPOSE",
+    source: D,
+    text: "Toddlebook is made by Antpolis Pte Ltd in Singapore.",
+  },
+  sections: [
+    {
+      heading: { id: "AB-S1", source: D, text: "Who we are" },
+      claims: [
+        text(
+          "AB-00",
+          "SPEC-003 FR-03 (merchant identity; Constraints: Merchant)",
+          "Antpolis Pte Ltd (UEN 201535855M) operates Toddlebook. Full merchant details appear in the page footer.",
+        ),
+      ],
+    },
+    {
+      heading: { id: "AB-S2", source: D, text: "What Toddlebook is" },
+      claims: [
+        text(
+          "AB-01",
+          D,
+          "Toddlebook is a printable 24-hour child-care log for parents and helpers. An optional Toddlebook Cloud subscription adds owner-only digital care logs.",
+        ),
+      ],
+    },
+    {
+      heading: { id: "AB-S3", source: D, text: "More information" },
+      claims: [
+        linked(
+          "AB-02",
+          D,
+          t("See "),
+          a("Pricing", "/pricing"),
+          t(", "),
+          a("Privacy", "/privacy"),
+          t(", "),
+          a("Terms", "/terms"),
+          t(", and "),
+          a("Support", "/support"),
+          t("."),
+        ),
+      ],
+    },
+  ],
+};
+
+/** All public disclosure pages, keyed by path (navigation order). */
 export const PUBLIC_PAGES: Record<PublicPagePath, PublicPage> = {
   "/pricing": PRICING_PAGE,
   "/privacy": PRIVACY_PAGE,
   "/terms": TERMS_PAGE,
   "/support": SUPPORT_PAGE,
+  "/about": ABOUT_PAGE,
 };
 
 /** Look up a claim row by page and row ID (used by tests and the map). */

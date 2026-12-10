@@ -23,6 +23,7 @@ import {
   BRAND_WORDMARK,
   EFFECTIVE_DATE,
   FOOTER_MERCHANT_CLAIM,
+  FOOTER_POLICY_LINKS,
   HOME_LINK_LABEL,
   NAV_ARIA_LABEL,
   PUBLIC_NAV_LINKS,
@@ -170,7 +171,21 @@ export function PublicPageFrame({ page }: { page: PublicPage }) {
         ))}
       </main>
       <footer className="border-t border-line bg-white">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-4 py-6">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 py-6">
+          <nav
+            aria-label="Policies and about"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1"
+          >
+            {FOOTER_POLICY_LINKS.map((link) => (
+              <a
+                key={link.path}
+                href={link.path}
+                className="text-sm font-medium text-control-green underline-offset-2 hover:underline"
+              >
+                {link.label}
+              </a>
+            ))}
+          </nav>
           <p className="text-xs leading-relaxed text-chip-ink">
             <SegmentText text={FOOTER_MERCHANT_CLAIM.segments[0]!.text} />
           </p>

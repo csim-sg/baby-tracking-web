@@ -24,6 +24,7 @@ const PUBLIC_GTM_PATHS = new Set([
   "/privacy",
   "/terms",
   "/support",
+  "/about",
 ]);
 
 function isAuthPath(pathname: string): boolean {

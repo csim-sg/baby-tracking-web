@@ -87,6 +87,8 @@ jobs:
           "$RUNNER_TEMP/sops" -d --input-type dotenv --output-type dotenv \
             "$src" > "$RUNNER_TEMP/runtime.env"
           # Assemble DATABASE_URL from DB_* when only the split form is present.
+          # Docker-internal Postgres (DB_HOST=postgres) has no TLS — default
+          # sslmode=disable. Set DB_SSLMODE=require for managed Postgres.
           python3 - <<'PY'
           import os, urllib.parse
           from pathlib import Path
@@ -105,9 +107,10 @@ jobs:
                   raise SystemExit(f"missing DATABASE_URL and DB parts: {missing}")
               user = urllib.parse.quote(env["DB_USERNAME"], safe="")
               pw = urllib.parse.quote(env["DB_PASSWORD"], safe="")
+              sslmode = (env.get("DB_SSLMODE") or "disable").strip() or "disable"
               env["DATABASE_URL"] = (
                   f"postgresql://{user}:{pw}@{env['DB_HOST']}:5432/{env['DB_NAME']}"
-                  f"?sslmode=require"
+                  f"?sslmode={urllib.parse.quote(sslmode, safe='')}"
               )
               with path.open("a", encoding="utf-8") as fh:
                   fh.write(f"DATABASE_URL={env['DATABASE_URL']}\n")

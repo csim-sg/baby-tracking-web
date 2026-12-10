@@ -12,6 +12,7 @@ services:
       TRUST_PROXY_HOPS: "1"
     networks:
       - ingress-network
+      - database-network
     labels:
       traefik.enable: "true"
       traefik.docker.network: ingress-network
@@ -23,4 +24,6 @@ services:
 
 networks:
   ingress-network:
+    external: true
+  database-network:
     external: true
